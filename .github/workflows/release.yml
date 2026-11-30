@@ -65,7 +65,7 @@ jobs:
           experimental: true
           version: 2026.11.12
       - name: Verify the candidate at the release point
-        uses: christianpflugradt/repository-catalog/actions/release/governance@c2a17c5f654ad0b88ef4a9f6eaf2128bf5f17322 # updates/actions/release
+        uses: christianpflugradt/repository-catalog/actions/release/governance@b5369abd1b3a24cf2ba6e810b59a6736d640508a # updates/actions/release
         if: matrix.os == 'ubuntu-24.04'
       - name: Prepare isolated summary acceptance fixture
         run: bash .github/scripts/prepare-action-e2e.sh
@@ -99,7 +99,7 @@ jobs:
           rm -rf .please
           mv "$RUNNER_TEMP/original-please" .please
       - name: Record release candidate evidence
-        uses: christianpflugradt/repository-catalog/actions/release/evidence@c2a17c5f654ad0b88ef4a9f6eaf2128bf5f17322 # updates/actions/release
+        uses: christianpflugradt/repository-catalog/actions/release/evidence@b5369abd1b3a24cf2ba6e810b59a6736d640508a # updates/actions/release
         with:
           operation: record
           version: ${{ needs.plan.outputs.version }}
@@ -130,12 +130,12 @@ jobs:
           experimental: true
           version: 2026.11.12
       - name: Verify complete release candidate evidence
-        uses: christianpflugradt/repository-catalog/actions/release/evidence@c2a17c5f654ad0b88ef4a9f6eaf2128bf5f17322 # updates/actions/release
+        uses: christianpflugradt/repository-catalog/actions/release/evidence@b5369abd1b3a24cf2ba6e810b59a6736d640508a # updates/actions/release
         with:
           operation: verify
           version: ${{ needs.plan.outputs.version }}
       - name: Publish semantic Action release
-        uses: christianpflugradt/repository-catalog/actions/release/publish-release@c2a17c5f654ad0b88ef4a9f6eaf2128bf5f17322 # updates/actions/release
+        uses: christianpflugradt/repository-catalog/actions/release/publish-release@b5369abd1b3a24cf2ba6e810b59a6736d640508a # updates/actions/release
         with:
           version: ${{ needs.plan.outputs.version }}
           source-sha: ${{ needs.plan.outputs.source_sha }}
