@@ -24,7 +24,7 @@ jobs:
     if: github.ref == 'refs/heads/main'
     permissions:
       contents: write
-    uses: christianpflugradt/repository-catalog/.github/workflows/release-plan.yml@906db54ea54d23a9b681dfcc37f6f938a9290d4e # updates/workflows/release
+    uses: christianpflugradt/repository-catalog/.github/workflows/release-plan.yml@1021995be898454be5b5a471d326c668d88bed86 # updates/workflows/release
     with:
       force: ${{ inputs.force }}
 
@@ -35,7 +35,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    uses: christianpflugradt/repository-catalog/.github/workflows/release-readiness.yml@906db54ea54d23a9b681dfcc37f6f938a9290d4e # updates/workflows/release
+    uses: christianpflugradt/repository-catalog/.github/workflows/release-readiness.yml@1021995be898454be5b5a471d326c668d88bed86 # updates/workflows/release
     with:
       source-sha: ${{ needs.plan.outputs.source_sha }}
       required-jobs: |
@@ -65,7 +65,7 @@ jobs:
           experimental: true
           version: 2026.11.14
       - name: Verify the candidate at the release point
-        uses: christianpflugradt/repository-catalog/actions/release/governance@003d0743138d474c7936023f71155e468aafe3d4 # updates/actions/release
+        uses: christianpflugradt/repository-catalog/actions/release/governance@81435a4594f741bc9cb3215fe38fd0d422f4a85f # updates/actions/release
         if: matrix.os == 'ubuntu-24.04'
       - name: Prepare isolated summary acceptance fixture
         run: bash .github/scripts/prepare-action-e2e.sh
@@ -99,7 +99,7 @@ jobs:
           rm -rf .please
           mv "$RUNNER_TEMP/original-please" .please
       - name: Record release candidate evidence
-        uses: christianpflugradt/repository-catalog/actions/release/evidence@003d0743138d474c7936023f71155e468aafe3d4 # updates/actions/release
+        uses: christianpflugradt/repository-catalog/actions/release/evidence@81435a4594f741bc9cb3215fe38fd0d422f4a85f # updates/actions/release
         with:
           operation: record
           version: ${{ needs.plan.outputs.version }}
@@ -130,12 +130,12 @@ jobs:
           experimental: true
           version: 2026.11.14
       - name: Verify complete release candidate evidence
-        uses: christianpflugradt/repository-catalog/actions/release/evidence@003d0743138d474c7936023f71155e468aafe3d4 # updates/actions/release
+        uses: christianpflugradt/repository-catalog/actions/release/evidence@81435a4594f741bc9cb3215fe38fd0d422f4a85f # updates/actions/release
         with:
           operation: verify
           version: ${{ needs.plan.outputs.version }}
       - name: Publish semantic Action release
-        uses: christianpflugradt/repository-catalog/actions/release/publish-release@003d0743138d474c7936023f71155e468aafe3d4 # updates/actions/release
+        uses: christianpflugradt/repository-catalog/actions/release/publish-release@81435a4594f741bc9cb3215fe38fd0d422f4a85f # updates/actions/release
         with:
           version: ${{ needs.plan.outputs.version }}
           source-sha: ${{ needs.plan.outputs.source_sha }}
