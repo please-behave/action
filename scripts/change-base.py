@@ -2,42 +2,62 @@
 
 import json
 import os
-from pathlib import Path
 import re
 import subprocess
 import sys
+from pathlib import Path
+from typing import cast
 
 
-def git(*args):
+def git(*args: str) -> str:
     return subprocess.check_output(["git", *args], text=True, stderr=subprocess.DEVNULL).strip()
 
 
-def commit(value):
-    if not re.fullmatch(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}", value or "") or set(value) == {"0"}:
-        raise ValueError("Event has no usable baseline commit")
+class NoBaselineError(ValueError):
+    def __init__(self) -> None:
+        super().__init__("Event has no usable baseline commit")
+
+
+class UnsupportedEventError(ValueError):
+    def __init__(self) -> None:
+        super().__init__("Unsupported event for review baseline")
+
+
+def lookup(data: object, *keys: str) -> object:
+    for key in keys:
+        if not isinstance(data, dict):
+            raise KeyError(key)
+        data = cast("dict[str, object]", data)[key]
+    return data
+
+
+def commit(value: object) -> str:
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}", value) or set(value) == {"0"}:
+        raise NoBaselineError
     try:
         return git("rev-parse", "--verify", f"{value}^{{commit}}")
     except subprocess.CalledProcessError:
-        git("fetch", "--no-tags", "origin", value)
+        _ = git("fetch", "--no-tags", "origin", value)
         return git("rev-parse", "--verify", f"{value}^{{commit}}")
 
 
-def baseline(event_name, event):
+def baseline(event_name: str, event: object) -> str:
     if event_name == "pull_request":
-        base = commit(event["pull_request"]["base"]["sha"])
-        head = commit(event["pull_request"]["head"]["sha"])
+        base = commit(lookup(event, "pull_request", "base", "sha"))
+        head = commit(lookup(event, "pull_request", "head", "sha"))
         return git("merge-base", base, head)
     if event_name == "push":
-        return commit(event["before"])
+        return commit(lookup(event, "before"))
     if event_name == "workflow_dispatch":
         # Release verification is of the current commit, not a new push range.
         return git("rev-parse", "--verify", "HEAD^{commit}")
-    raise ValueError("Unsupported event for review baseline")
+    raise UnsupportedEventError
 
 
 if __name__ == "__main__":
     try:
-        value = baseline(os.environ["GITHUB_EVENT_NAME"], json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text()))
+        event = cast("object", json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text()))
+        value = baseline(os.environ["GITHUB_EVENT_NAME"], event)
         print(value)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError):
         sys.exit("Cannot establish review baseline; fetch the event history and retry")

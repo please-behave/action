@@ -1,34 +1,41 @@
 """Offline regression tests for metadata and documentation contradictions."""
 
-from pathlib import Path
 import shutil
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
+from typing import final, override
 
 ROOT = Path(__file__).resolve().parents[3]
 
 
+@final
 class RepositoryTests(unittest.TestCase):
-    def setUp(self):
+    def __init__(self, method_name: str = "runTest", /) -> None:
+        super().__init__(method_name)
+        self.root = Path()
+
+    @override
+    def setUp(self) -> None:
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         for name in ("action.yml", "README.md", "CONTRIBUTING.md", "LICENSE", "package.json", "package-lock.json"):
-            shutil.copy2(ROOT / name, self.root / name)
+            _ = shutil.copy2(ROOT / name, self.root / name)
         for name in (".github", "docs"):
-            shutil.copytree(ROOT / name, self.root / name)
+            _ = shutil.copytree(ROOT / name, self.root / name)
 
-    def check(self):
+    def check(self) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            ["node", str(ROOT / ".please/checks/repository-contract/check.mjs")], cwd=self.root, capture_output=True, text=True
+            ["node", str(ROOT / ".please/checks/repository-contract/check.mjs")], cwd=self.root, capture_output=True, text=True, check=False
         )
 
-    def test_current_contract(self):
+    def test_current_contract(self) -> None:
         result = self.check()
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_contradictions_fail(self):
+    def test_contradictions_fail(self) -> None:
         cases = [
             ("action.yml", "using: composite", "using: node24"),
             ("README.md", "| `summary` | No | `'true'` |", "| `summary` | No | `'false'` |"),
@@ -54,10 +61,10 @@ class RepositoryTests(unittest.TestCase):
                 file = self.root / name
                 original = file.read_text()
                 self.assertIn(before, original)
-                file.write_text(original.replace(before, after))
+                _ = file.write_text(original.replace(before, after))
                 self.assertEqual(self.check().returncode, 1)
-                file.write_text(original)
+                _ = file.write_text(original)
 
-    def test_a_missing_file_is_a_technical_error(self):
+    def test_a_missing_file_is_a_technical_error(self) -> None:
         (self.root / "action.yml").unlink()
         self.assertEqual(self.check().returncode, 2)

@@ -3,60 +3,81 @@
 import html
 import json
 import os
-from pathlib import Path
 import re
 import subprocess
 import time
+from pathlib import Path
+from typing import cast
 
 STATUSES = {"PASS", "FAIL", "ERROR", "NOT_RUN", "CANCELLED"}
 SUMMARY_BYTES = 900 * 1024
 REPORT_BYTES = 32 * 1024 * 1024
 REPORT_NAME = re.compile(r"([1-9][0-9]*)\.json")
+MAX_FIELD_CHARACTERS = 512
+MAX_FINDINGS = 20
 REPORTS = Path(".please/reports")
 
 
-def command_data(value):
+type Json = dict[str, object]
+
+
+def command_data(value: object) -> str:
     # Annotation commands must not receive unescaped report/environment content.
     return str(value).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
 
 
-def warning(message):
+def warning(message: object) -> None:
     print(f"::warning::Please Behave summary: {command_data(message)}", flush=True)
 
 
-def escape(value):
-    value = str(value)
-    if len(value) > 512:
-        value = value[:512] + "… [truncated]"
-    value = " ".join(value.split())
+def escape(value: object) -> str:
+    text = str(value)
+    if len(text) > MAX_FIELD_CHARACTERS:
+        text = text[:MAX_FIELD_CHARACTERS] + "… [truncated]"
+    text = " ".join(text.split())
     # Encode punctuation as entities so Markdown, HTML, links and mentions are inert.
-    return "".join(html.escape(c, quote=True) if c.isalnum() or c == " " else f"&#{ord(c)};" for c in value)
+    return "".join(html.escape(c, quote=True) if c.isalnum() or c == " " else f"&#{ord(c)};" for c in text)
 
 
-def require(condition, message):
+def require(condition: object, message: object) -> None:
     if not condition:
         raise ValueError(message)
 
 
-def validate(report, point):
-    require(isinstance(report, dict), "report must be an object")
-    require(
-        type(report.get("schema_version")) is int and report["schema_version"] in (0, 1),
-        "unsupported report schema (expected 0 or 1); select a compatible CLI release",
-    )
-    plan = report.get("plan")
-    require(
-        isinstance(plan, dict) and type(plan.get("plan_schema_version")) is int and plan["plan_schema_version"] in (0, 1),
-        "unsupported plan schema (expected 0 or 1)",
-    )
-    require(plan.get("at") == point, "report execution point does not match this invocation")
-    require(report.get("repository") == str(Path.cwd().resolve()), "report repository does not match")
-    require(report.get("overall") in {"PASS", "FAIL", "ERROR"}, "invalid aggregate outcome")
-    rules, results = plan.get("scheduled"), report.get("results")
-    require(isinstance(rules, list) and isinstance(results, list), "missing scheduled rules or results")
-    scheduled = {}
-    for rule in rules:
-        require(isinstance(rule, dict), "invalid scheduled rule")
+def as_object(value: object, message: str) -> Json:
+    require(isinstance(value, dict), message)
+    return cast("Json", value)
+
+
+def as_list(value: object, message: str) -> list[object]:
+    require(isinstance(value, list), message)
+    return cast("list[object]", value)
+
+
+def as_text(value: object, message: str) -> str:
+    require(isinstance(value, str), message)
+    return cast("str", value)
+
+
+def rule_name(rule: Json) -> str:
+    name = rule.get("name")
+    if isinstance(name, str) and name:
+        return name
+    return as_text(rule.get("id"), "invalid rule identity").rsplit(":", 1)[-1]
+
+
+def has_schema(value: Json, key: str) -> bool:
+    return type(value.get(key)) is int and value[key] in (0, 1)
+
+
+def is_int(value: object) -> bool:
+    return type(value) is int
+
+
+def validate_rules(plan: Json) -> dict[str, Json]:
+    scheduled: dict[str, Json] = {}
+    for item in as_list(plan.get("scheduled"), "missing scheduled rules or results"):
+        rule = as_object(item, "invalid scheduled rule")
         identity = rule.get("id")
         require(isinstance(identity, str) and identity and identity not in scheduled, "missing or duplicate scheduled rule identity")
         require(
@@ -66,17 +87,24 @@ def validate(report, point):
             and type(rule.get("blocking")) is bool,
             "invalid scheduled rule metadata",
         )
-        scheduled[identity] = rule
-    matched, integrity = {}, []
-    for result in results:
-        require(isinstance(result, dict), "invalid result")
+        scheduled[cast("str", identity)] = rule
+    return scheduled
+
+
+def validate_results(results: list[object], scheduled: dict[str, Json]) -> tuple[dict[str, Json], list[Json]]:
+    matched: dict[str, Json] = {}
+    integrity: list[Json] = []
+    for item in results:
+        result = as_object(item, "invalid result")
         identity = result.get("id")
         require(isinstance(identity, str) and identity, "missing result identity")
+        identity = cast("str", identity)
+        duration = result.get("duration_ms")
         require(
             result.get("status") in STATUSES
             and type(result.get("blocking")) is bool
-            and type(result.get("duration_ms")) is int
-            and result["duration_ms"] >= 0
+            and is_int(duration)
+            and cast("int", duration) >= 0
             and isinstance(result.get("reason"), str),
             "invalid result metadata",
         )
@@ -91,71 +119,96 @@ def validate(report, point):
                 "result does not correspond to scheduled rule",
             )
             matched[identity] = result
+    return matched, integrity
+
+
+def validate(report: object, point: str) -> tuple[list[Json], dict[str, Json], list[Json]]:
+    data = as_object(report, "report must be an object")
+    require(has_schema(data, "schema_version"), "unsupported report schema (expected 0 or 1); select a compatible CLI release")
+    plan = as_object(data.get("plan"), "unsupported plan schema (expected 0 or 1)")
+    require(has_schema(plan, "plan_schema_version"), "unsupported plan schema (expected 0 or 1)")
+    require(plan.get("at") == point, "report execution point does not match this invocation")
+    require(data.get("repository") == str(Path.cwd().resolve()), "report repository does not match")
+    require(data.get("overall") in {"PASS", "FAIL", "ERROR"}, "invalid aggregate outcome")
+    rules = plan.get("scheduled")
+    results = data.get("results")
+    require(isinstance(rules, list) and isinstance(results, list), "missing scheduled rules or results")
+    scheduled = validate_rules(plan)
+    matched, integrity = validate_results(cast("list[object]", results), scheduled)
     require(set(matched) == set(scheduled), "incomplete scheduled rule results")
-    return rules, matched, integrity
+    return [as_object(rule, "invalid scheduled rule") for rule in cast("list[object]", rules)], matched, integrity
 
 
-def render(report, point, code, elapsed):
+def rules_table(rules: list[Json], results: dict[str, Json]) -> list[str]:
+    if not rules:
+        return ["No rules were scheduled for this execution point.\n\n"]
+    lines = ["| Plan | Status | Rule name | Description | Duration |\n| --- | --- | --- | --- | --- |\n"]
+    for index, rule in enumerate(rules, 1):
+        result = results[as_text(rule["id"], "invalid rule identity")]
+        enforcement = "" if rule["blocking"] else " (non-blocking)"
+        cells = [f"{index}/{len(rules)}", f"{result['status']}{enforcement}", escape(rule_name(rule)), escape(rule["description"])]
+        lines.append(f"| {' | '.join(cells)} | {result['duration_ms']} ms |\n")
+    lines.append("\nNon-blocking results do not replace the CLI aggregate outcome; configuration errors can still block.\n\n")
+    return lines
+
+
+def review_details(rules: list[Json], results: dict[str, Json]) -> list[str]:
+    reviews = [rule for rule in rules if rule["kind"] == "review"]
+    if not reviews:
+        return []
+    lines = ["### Review details\n\n"]
+    for rule in reviews:
+        result = results[as_text(rule["id"], "invalid rule identity")]
+        lines.append(f"#### {escape(rule_name(rule))} — {result['status']}\n\n{escape(result['reason'])}\n\n")
+        findings = as_list(result.get("findings", []), "invalid review findings")
+        for item in findings[:MAX_FINDINGS]:
+            finding = as_object(item, "invalid review finding")
+            require(isinstance(finding.get("message"), str), "invalid review finding")
+            location = finding.get("path") or "No source location"
+            if finding.get("line") is not None:
+                location = f"{location}:{finding['line']}"
+            lines.append(f"- {escape(location)}: {escape(finding['message'])}\n")
+        if len(findings) > MAX_FINDINGS:
+            lines.append("\nFindings truncated; consult the saved CLI report.\n")
+    return lines
+
+
+def omitted_reviews(report: object) -> list[str]:
+    plan = as_object(as_object(report, "report must be an object")["plan"], "invalid plan")
+    lines: list[str] = []
+    for entry in as_list(plan.get("omitted", []), "invalid omitted rules"):
+        item = as_object(entry, "invalid omitted rule")
+        rule = as_object(item.get("rule"), "invalid omitted rule")
+        if rule.get("kind") == "review" and item.get("reason") == "trigger_not_matched":
+            require(isinstance(rule.get("id"), str), "invalid omitted review identity")
+            lines.append(f"\nReview {escape(rule_name(rule))}: not selected because its change trigger did not match.\n")
+    return lines
+
+
+def render(report: object, point: str, code: int, elapsed: float) -> list[str]:
     rules, results, integrity = validate(report, point)
+    data = as_object(report, "report must be an object")
     lines = [
         f"\n## Please Behave — {escape(point)}\n\n",
-        f"CLI aggregate outcome: **{report['overall']}**. CLI exit code: **{code}**.\n\n",
+        f"CLI aggregate outcome: **{data['overall']}**. CLI exit code: **{code}**.\n\n",
         f"Total CLI execution duration: {elapsed:.3f} s (wall clock).\n\n",
     ]
     if code != 0:
         lines.append("**Invocation exited unsuccessfully.** The saved CLI aggregate outcome is shown above.\n\n")
-    if not rules:
-        lines.append("No rules were scheduled for this execution point.\n\n")
-    else:
-        lines.append("| Plan | Status | Rule name | Description | Duration |\n| --- | --- | --- | --- | --- |\n")
-        for index, rule in enumerate(rules, 1):
-            result = results[rule["id"]]
-            enforcement = "" if rule["blocking"] else " (non-blocking)"
-            name = rule.get("name") or rule["id"].rsplit(":", 1)[-1]
-            lines.append(
-                f"| {index}/{len(rules)} | {result['status']}{enforcement} | "
-                f"{escape(name)} | {escape(rule['description'])} | "
-                f"{result['duration_ms']} ms |\n"
-            )
-        lines.append("\nNon-blocking results do not replace the CLI aggregate outcome; configuration errors can still block.\n\n")
-    reviews = [rule for rule in rules if rule["kind"] == "review"]
-    if reviews:
-        lines.append("### Review details\n\n")
-        for rule in reviews:
-            result = results[rule["id"]]
-            name = rule.get("name") or rule["id"].rsplit(":", 1)[-1]
-            lines.append(f"#### {escape(name)} — {result['status']}\n\n{escape(result['reason'])}\n\n")
-            findings = result.get("findings", [])
-            require(isinstance(findings, list), "invalid review findings")
-            for finding in findings[:20]:
-                require(isinstance(finding, dict) and isinstance(finding.get("message"), str), "invalid review finding")
-                location = finding.get("path") or "No source location"
-                if finding.get("line") is not None:
-                    location = f"{location}:{finding['line']}"
-                lines.append(f"- {escape(location)}: {escape(finding['message'])}\n")
-            if len(findings) > 20:
-                lines.append("\nFindings truncated; consult the saved CLI report.\n")
-    omitted = report["plan"].get("omitted", [])
-    require(isinstance(omitted, list), "invalid omitted rules")
-    for item in omitted:
-        require(isinstance(item, dict) and isinstance(item.get("rule"), dict), "invalid omitted rule")
-        rule = item["rule"]
-        if rule.get("kind") == "review" and item.get("reason") == "trigger_not_matched":
-            require(isinstance(rule.get("id"), str), "invalid omitted review identity")
-            name = rule.get("name") or rule["id"].rsplit(":", 1)[-1]
-            lines.append(f"\nReview {escape(name)}: not selected because its change trigger did not match.\n")
+    lines.extend(rules_table(rules, results))
+    lines.extend(review_details(rules, results))
+    lines.extend(omitted_reviews(report))
     if integrity:
         lines.append("### Integrity diagnostics\n\n")
-        for result in integrity:
-            lines.append(f"- {escape(result['id'])}: **{result['status']}** — {escape(result['reason'])}\n")
+        lines.extend(f"- {escape(result['id'])}: **{result['status']}** — {escape(result['reason'])}\n" for result in integrity)
     return lines
 
 
-def append_summary(lines):
+def append_summary(lines: list[str]) -> None:
     target = Path(os.environ["GITHUB_STEP_SUMMARY"])
     available = SUMMARY_BYTES - (target.stat().st_size if target.exists() else 0)
     suffix = "\n\nSummary truncated to fit the Job Summary limit; consult the saved CLI report.\n"
-    output = []
+    output: list[str] = []
     used = len(suffix.encode())
     for line in lines:
         size = len(line.encode())
@@ -167,10 +220,10 @@ def append_summary(lines):
         used += size
     require(available >= len(suffix.encode()), "step summary is already full; use the CLI logs/report")
     with target.open("a", encoding="utf-8") as stream:
-        stream.write("".join(output))
+        _ = stream.write("".join(output))
 
 
-def saved_numbers(directory):
+def saved_numbers(directory: Path) -> set[int]:
     for component in (directory.parent, directory):
         require(not component.is_symlink(), "report directory is symlinked")
     if not directory.exists():
@@ -179,7 +232,7 @@ def saved_numbers(directory):
     return {int(match[1]) for entry in directory.iterdir() if (match := REPORT_NAME.fullmatch(entry.name))}
 
 
-def current_report(directory, previous, diagnostic, publishing):
+def current_report(directory: Path, previous: set[int], diagnostic: object, *, publishing: bool) -> Path:
     require(diagnostic is None, diagnostic)
     saved = saved_numbers(directory)
     created = saved - previous
@@ -192,19 +245,21 @@ def current_report(directory, previous, diagnostic, publishing):
     return slot
 
 
-def run_summary(slot, diagnostic, point, code, elapsed):
+def run_summary(slot: Path | None, diagnostic: object, point: str, code: int, elapsed: float) -> list[str]:
     try:
         require(diagnostic is None, diagnostic)
-        with slot.open("rb") as stream:
+        require(slot is not None, "current invocation saved no report")
+        with cast("Path", slot).open("rb") as stream:
             data = stream.read(REPORT_BYTES + 1)
         require(len(data) <= REPORT_BYTES, "report exceeds summary reader size limit")
-        return render(json.loads(data), point, code, elapsed)
+        report = cast("object", json.loads(data))
+        return render(report, point, code, elapsed)
     except (OSError, ValueError, TypeError, KeyError, RecursionError) as error:
         warning(f"{error}; inspect CLI logs and .please/reports")
         return [f"\n## Please Behave — {escape(point)}\n\n", f"CLI exit code: **{code}**. Summary unavailable: {escape(error)}.\n"]
 
 
-def publish(gateway_url, slot):
+def publish(gateway_url: str, slot: Path | None) -> str | None:
     if slot is None:
         return "The current invocation did not save an identifiable report."
     try:
@@ -219,7 +274,7 @@ def publish(gateway_url, slot):
     return None
 
 
-def register(gateway_url):
+def register(gateway_url: str) -> tuple[list[str], str | None]:
     lines = ["\n## Rule version registration\n\n"]
     if not gateway_url:
         return lines, "The gateway-url input is required when register is true."
@@ -234,31 +289,19 @@ def register(gateway_url):
         )
     except (OSError, ValueError):
         return lines, "Unable to start please register."
-    for outcome in result.stdout.splitlines():
-        # The CLI emits outcomes on stdout and diagnostics on stderr. Only render
-        # outcome lines as inert Markdown, since they contain local rule paths.
-        if outcome.startswith(("created ", "unchanged ", "conflict ")) or outcome == "No rule directories to register.":
-            lines.append(f"- {escape(outcome.replace(gateway_url, '[redacted]'))}\n")
+    # The CLI emits outcomes on stdout and diagnostics on stderr. Only render
+    # outcome lines as inert Markdown, since they contain local rule paths.
+    lines.extend(
+        f"- {escape(outcome.replace(gateway_url, '[redacted]'))}\n"
+        for outcome in result.stdout.splitlines()
+        if outcome.startswith(("created ", "unchanged ", "conflict ")) or outcome == "No rule directories to register."
+    )
     lines.append("\n")
     error = f"please register exited unsuccessfully (exit status {result.returncode})." if result.returncode else None
     return lines, error
 
 
-def main():
-    point = os.environ["PLEASE_EXECUTION_POINT_INPUT"]
-    summarize = os.environ.get("PLEASE_SUMMARY", "true") == "true"
-    gateway_url = os.environ.pop("PLEASE_GATEWAY_URL_INPUT", "")
-    if gateway_url:
-        print(f"::add-mask::{command_data(gateway_url)}", flush=True)
-    directory = Path.cwd() / REPORTS
-    previous = set()
-    diagnostic = None
-    try:
-        previous = saved_numbers(directory)
-    except (OSError, ValueError) as error:
-        diagnostic = f"Saved report numbers cannot be read: {error}. Current results cannot be identified safely."
-        if summarize:
-            warning(diagnostic)
+def execute(point: str) -> tuple[int, float]:
     command = ["please", "run", "--at", point]
     if os.environ.get("PLEASE_CHECKS_ONLY", "false") == "true":
         command.append("--checks-only")
@@ -270,14 +313,45 @@ def main():
     except OSError as error:
         print(f"::error::Unable to execute Please Behave: {error}", flush=True)
         code = 127 if isinstance(error, FileNotFoundError) else 126
-    elapsed = time.monotonic() - start
+    return code, time.monotonic() - start
 
-    registration_lines, registration_error = [], None
-    if code == 0 and os.environ.get("PLEASE_REGISTER") == "true":
-        registration_lines, registration_error = register(gateway_url)
-        if registration_error:
-            registration_lines.append(f"**Failed.** {registration_error}\n\n")
-            print(f"::error::Please Behave rule registration failed. {registration_error}", flush=True)
+
+def write_summary(lines: list[str]) -> None:
+    try:
+        if lines:
+            append_summary(lines)
+    except (OSError, ValueError, KeyError) as error:
+        warning(f"could not append GITHUB_STEP_SUMMARY: {error}; inspect CLI logs/report")
+
+
+def register_if_requested(code: int, gateway_url: str) -> tuple[list[str], str | None]:
+    if code != 0 or os.environ.get("PLEASE_REGISTER") != "true":
+        return [], None
+    lines, error = register(gateway_url)
+    if error:
+        lines.append(f"**Failed.** {error}\n\n")
+        print(f"::error::Please Behave rule registration failed. {error}", flush=True)
+    return lines, error
+
+
+def main() -> int:
+    point = os.environ["PLEASE_EXECUTION_POINT_INPUT"]
+    summarize = os.environ.get("PLEASE_SUMMARY", "true") == "true"
+    gateway_url = os.environ.pop("PLEASE_GATEWAY_URL_INPUT", "")
+    if gateway_url:
+        print(f"::add-mask::{command_data(gateway_url)}", flush=True)
+    directory = Path.cwd() / REPORTS
+    previous: set[int] = set()
+    diagnostic: object = None
+    try:
+        previous = saved_numbers(directory)
+    except (OSError, ValueError) as error:
+        diagnostic = f"Saved report numbers cannot be read: {error}. Current results cannot be identified safely."
+        if summarize:
+            warning(diagnostic)
+    code, elapsed = execute(point)
+
+    registration_lines, registration_error = register_if_requested(code, gateway_url)
 
     slot = None
     try:
@@ -289,18 +363,14 @@ def main():
     if delivery_error:
         print(f"::warning::Please Behave attestation delivery failed. {delivery_error}", flush=True)
 
-    try:
-        lines = registration_lines
-        if summarize:
-            lines.extend(run_summary(slot, diagnostic, point, code, elapsed))
-        if delivery_error:
-            lines.insert(0, f"\nAttestation delivery: **Failed.** {delivery_error}\n\n")
-        elif gateway_url and summarize:
-            lines.insert(0, "\nAttestation delivery: **Accepted.**\n\n")
-        if lines:
-            append_summary(lines)
-    except Exception as error:
-        warning(f"could not append GITHUB_STEP_SUMMARY: {error}; inspect CLI logs/report")
+    lines = registration_lines
+    if summarize:
+        lines.extend(run_summary(slot, diagnostic, point, code, elapsed))
+    if delivery_error:
+        lines.insert(0, f"\nAttestation delivery: **Failed.** {delivery_error}\n\n")
+    elif gateway_url and summarize:
+        lines.insert(0, "\nAttestation delivery: **Accepted.**\n\n")
+    write_summary(lines)
     if code == 0 and (registration_error or (delivery_error and os.environ.get("PLEASE_PUBLISH_REQUIRED") == "true")):
         return 1
     return code

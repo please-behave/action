@@ -2,15 +2,16 @@
 
 import os
 import subprocess
+from collections.abc import Callable
 
 from summary import append_summary, command_data, warning
 
 
-def run(command, outcomes, failures):
+def run(command: list[str], outcomes: dict[str, str], failures: dict[str, tuple[str, str]]) -> tuple[str | None, str | None]:
     """Return (outcome, failure); only known stdout lines and stderr markers are reported."""
     try:
         # Diagnostics may contain the secret origin, so only known outcomes are reported.
-        result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", errors="replace", check=False)
+        result = subprocess.run(command, capture_output=True, encoding="utf-8", errors="replace", check=False)
     except (OSError, ValueError):
         return None, f"Unable to start {' '.join(command[:3])}."
     outcome = next((outcomes[line] for line in result.stdout.splitlines() if line in outcomes), None)
@@ -22,7 +23,7 @@ def run(command, outcomes, failures):
     return None, f"{' '.join(command[:3])} exited unsuccessfully (exit status {result.returncode})."
 
 
-def report(fact, heading, record):
+def report(fact: str, heading: str, record: Callable[[str], tuple[str | None, str | None]]) -> int:
     """Record through `record(gateway_url)` and return the step's exit code."""
     gateway_url = os.environ.pop("PLEASE_GATEWAY_URL_INPUT", "")
     if gateway_url:
@@ -38,6 +39,6 @@ def report(fact, heading, record):
             print(f"::warning::Please Behave {fact} recording failed. {command_data(failure)}", flush=True)
     try:
         append_summary([heading, line + "\n\n"])
-    except Exception as error:
+    except (OSError, ValueError, KeyError) as error:
         warning(f"could not append GITHUB_STEP_SUMMARY: {error}")
     return 1 if failure and os.environ.get("PLEASE_PUBLISH_REQUIRED") == "true" else 0

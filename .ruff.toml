@@ -1,1 +1,53 @@
 line-length = 140
+
+[lint]
+select = ["ALL"]
+ignore = [
+  "D",       # Require docstrings where they convey information the code cannot express.
+  "COM812",  # Ruff's formatter owns trailing comma placement.
+  "ISC001",  # Ruff's formatter can join string literals when it collapses lines.
+  "CPY001",  # The repository declares its license in LICENSE, not in file headers.
+  "INP001",  # Scripts and tests are standalone files, not importable packages.
+  "PT009",   # The tests use unittest, so unittest assertions are the convention.
+  "PT027",   # The tests use unittest, so assertRaises is the convention.
+]
+
+[lint.per-file-ignores]
+# The scripts are CLI entry points that run git and please.
+"scripts/*.py" = [
+  "T201", # The scripts are CLI entry points and print their results.
+  "S603", # The scripts deliberately run trusted git and please executables with controlled arguments.
+  "S607", # The scripts deliberately resolve git and please from PATH.
+]
+# Workflow scripts are CLI entry points.
+".github/scripts/*.py" = [
+  "T201", # The scripts are CLI entry points and print their results.
+]
+# Check scripts report through the governor.
+".please/checks/*/*.py" = [
+  "T201", # Check scripts print their verdict as the interface to the governor.
+]
+# Metric writers must fail with a distinct exit code.
+".github/scripts/write-*-metrics.py" = [
+  "BLE001", # The top-level handler turns any crash into exit code 2 instead of a verdict.
+]
+# The release check runs gh and reports crashes as ERROR.
+".please/checks/cli-release/check.py" = [
+  "BLE001", # The top-level handler turns any crash into an ERROR instead of a verdict.
+  "S603",   # The check deliberately runs the trusted gh executable with controlled arguments.
+  "S607",   # The check deliberately resolves gh from PATH.
+]
+# The test runner reports its own crashes as ERROR.
+".please/checks/python-tests/run.py" = [
+  "BLE001", # The top-level handler turns any crash of the runner into an ERROR instead of a verdict.
+]
+# The contract test runs node.
+".please/checks/repository-contract/test_repository_contract.py" = [
+  "S603", # The test deliberately runs the trusted node executable with controlled arguments.
+  "S607", # The test deliberately resolves node from PATH.
+]
+# The tests run the scripts and a mocked please.
+"tests/*.py" = [
+  "S603", # The tests deliberately run the scripts and a mocked please with controlled arguments.
+  "S607", # The tests deliberately resolve interpreters and the mocked please from PATH.
+]

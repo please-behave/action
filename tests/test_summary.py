@@ -4,20 +4,70 @@ import copy
 import importlib.util
 import json
 import os
-from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
+from types import ModuleType
+from typing import Protocol, cast, final, override
 from unittest.mock import patch
 
+type Json = dict[str, object]
+
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("summary", ROOT / "scripts/summary.py")
-summary = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(summary)
 
 
+class SummaryModule(Protocol):
+    SUMMARY_BYTES: int
+
+    def render(self, report: object, point: str, code: int, elapsed: float) -> list[str]: ...
+
+    def validate(self, report: object, point: str) -> tuple[list[Json], dict[str, Json], list[Json]]: ...
+
+    def escape(self, value: object) -> str: ...
+
+    def main(self) -> int: ...
+
+
+def load_summary() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("summary", ROOT / "scripts/summary.py")
+    if spec is None or spec.loader is None:
+        message = "scripts/summary.py cannot be loaded"
+        raise ImportError(message)
+    loaded = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(loaded)
+    return loaded
+
+
+module = load_summary()
+summary = cast("SummaryModule", cast("object", module))
+
+
+def obj(value: object) -> Json:
+    return cast("Json", value)
+
+
+def objects(value: object) -> list[Json]:
+    return cast("list[Json]", value)
+
+
+def load(path: Path) -> Json:
+    return obj(cast("object", json.loads(path.read_text())))
+
+
+@final
 class SummaryTests(unittest.TestCase):
-    def setUp(self):
+    def __init__(self, method_name: str = "runTest", /) -> None:
+        super().__init__(method_name)
+        self.root = Path()
+        self.reports = Path()
+        self.output = Path()
+        self.fixture = Path()
+        self.env: dict[str, str] = {}
+        self.report: Json = {}
+
+    @override
+    def setUp(self) -> None:
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
@@ -26,30 +76,33 @@ class SummaryTests(unittest.TestCase):
         self.output = self.root / "summary.md"
         self.fixture = self.root / "fixture.json"
         tool = self.root / "please"
-        tool.write_text(
-            '#!/bin/sh\nprintf "%s\\n" "$@" >> "$INVOCATIONS"\n'
-            'if [ "${PLEASE_GATEWAY_URL_INPUT+x}" = x ]; then exit 98; fi\n'
-            'if [ "$1" = register ] || [ "$1" = publish ]; then\n'
-            '  if [ "${PLEASE_GATEWAY_KEY+x}" = x ]; then\n'
-            '    test "$PLEASE_GATEWAY_KEY" = synthetic-key || exit 99\n'
-            "  else\n"
-            '    test "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" = https://oidc.example.org/token || exit 99\n'
-            '    test "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" = synthetic-request-token || exit 99\n'
-            "  fi\n"
-            "fi\n"
-            'if [ "$1" = register ]; then\n'
-            '  printf "%s\\n" "${REGISTER_OUTCOMES:-}"\n'
-            '  printf "Registration diagnostic for %s with %s\\n" "$3" "$PLEASE_GATEWAY_KEY" >&2\n'
-            '  exit "${REGISTER_RESULT:-0}"\n'
-            "fi\n"
-            'if [ "$1" = publish ]; then\n'
-            '  printf "Publishing to %s\\n" "$3"\n'
-            '  printf "Publication diagnostic for %s\\n" "$3" >&2\n'
-            '  exit "${PUBLISH_RESULT:-0}"\n'
-            "fi\n"
-            'last=$(ls .please/reports | sed "s/\\.json$//" | sort -n | tail -1)\n'
-            'if [ -f "$FIXTURE" ]; then cp "$FIXTURE" ".please/reports/$((${last:-0} + 1)).json"; fi\n'
-            'exit "${RESULT:-0}"\n'
+        _ = tool.write_text(
+            """\
+#!/bin/sh
+printf "%s\\n" "$@" >> "$INVOCATIONS"
+if [ "${PLEASE_GATEWAY_URL_INPUT+x}" = x ]; then exit 98; fi
+if [ "$1" = register ] || [ "$1" = publish ]; then
+  if [ "${PLEASE_GATEWAY_KEY+x}" = x ]; then
+    test "$PLEASE_GATEWAY_KEY" = synthetic-key || exit 99
+  else
+    test "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" = https://oidc.example.org/token || exit 99
+    test "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" = synthetic-request-token || exit 99
+  fi
+fi
+if [ "$1" = register ]; then
+  printf "%s\\n" "${REGISTER_OUTCOMES:-}"
+  printf "Registration diagnostic for %s with %s\\n" "$3" "$PLEASE_GATEWAY_KEY" >&2
+  exit "${REGISTER_RESULT:-0}"
+fi
+if [ "$1" = publish ]; then
+  printf "Publishing to %s\\n" "$3"
+  printf "Publication diagnostic for %s\\n" "$3" >&2
+  exit "${PUBLISH_RESULT:-0}"
+fi
+last=$(ls .please/reports | sed "s/\\.json$//" | sort -n | tail -1)
+if [ -f "$FIXTURE" ]; then cp "$FIXTURE" ".please/reports/$((${last:-0} + 1)).json"; fi
+exit "${RESULT:-0}"
+"""
         )
         tool.chmod(0o755)
         self.env = dict(
@@ -64,60 +117,78 @@ class SummaryTests(unittest.TestCase):
             FIXTURE=str(self.fixture),
             INVOCATIONS=str(self.root / "invocations"),
         )
-        self.env.pop("PLEASE_GATEWAY_URL_INPUT", None)
-        self.env.pop("PLEASE_PUBLISH_REQUIRED", None)
-        self.env.pop("PLEASE_REGISTER", None)
+        _ = self.env.pop("PLEASE_GATEWAY_URL_INPUT", None)
+        _ = self.env.pop("PLEASE_PUBLISH_REQUIRED", None)
+        _ = self.env.pop("PLEASE_REGISTER", None)
+        scheduled: list[Json] = []
+        results: list[Json] = []
+        for i, status in enumerate(("PASS", "FAIL", "ERROR", "NOT_RUN", "CANCELLED")):
+            scheduled.append(
+                {"id": f"rule-{i}", "name": "Same name", "kind": "check", "description": f"Description {i}", "blocking": i != 1}
+            )
+            results.insert(
+                0, {"id": f"rule-{i}", "kind": "check", "status": status, "blocking": i != 1, "duration_ms": i * 123, "reason": ""}
+            )
         self.report = {
             "schema_version": 1,
             "repository": str(self.root.resolve()),
-            "overall": "PASS",
-            "plan": {"plan_schema_version": 1, "at": "check", "scheduled": []},
-            "results": [],
+            "overall": "ERROR",
+            "plan": {"plan_schema_version": 1, "at": "check", "scheduled": scheduled},
+            "results": results,
         }
-        for i, status in enumerate(("PASS", "FAIL", "ERROR", "NOT_RUN", "CANCELLED")):
-            self.report["plan"]["scheduled"].append(
-                dict(id=f"rule-{i}", name="Same name", kind="check", description=f"Description {i}", blocking=i != 1)
-            )
-            self.report["results"].insert(
-                0, dict(id=f"rule-{i}", kind="check", status=status, blocking=i != 1, duration_ms=i * 123, reason="")
-            )
-        self.report["overall"] = "ERROR"
 
-    def run_action(self, code=0, **env):
+    def plan(self) -> Json:
+        return obj(self.report["plan"])
+
+    def rules(self) -> list[Json]:
+        return objects(self.plan()["scheduled"])
+
+    def results(self) -> list[Json]:
+        return objects(self.report["results"])
+
+    def run_action(self, code: int = 0, /, **env: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             ["bash", str(ROOT / "scripts/run.sh")],
             cwd=self.root,
             env=dict(self.env, RESULT=str(code), **env),
             capture_output=True,
             text=True,
+            check=False,
         )
 
-    def save(self, report=None):
-        self.fixture.write_text(json.dumps(self.report if report is None else report))
+    def save(self, report: object = None) -> None:
+        _ = self.fixture.write_text(json.dumps(self.report if report is None else report))
 
-    def test_zero_and_one_schemas_render_with_the_same_validation(self):
-        with patch.object(summary.Path, "cwd", return_value=self.root):
+    def test_zero_and_one_schemas_render_with_the_same_validation(self) -> None:
+        with patch.object(Path, "cwd", return_value=self.root):
             for report_version in (0, 1):
                 for plan_version in (0, 1):
                     report = copy.deepcopy(self.report)
                     report["schema_version"] = report_version
-                    report["plan"]["plan_schema_version"] = plan_version
+                    obj(report["plan"])["plan_schema_version"] = plan_version
                     with self.subTest(report=report_version, plan=plan_version):
                         self.assertIn("CLI aggregate outcome: **ERROR**", "".join(summary.render(report, "check", 2, 0.1)))
-                        report["results"].pop()
+                        _ = objects(report["results"]).pop()
                         with self.assertRaisesRegex(ValueError, "incomplete"):
-                            summary.validate(report, "check")
+                            _ = summary.validate(report, "check")
             for field in ("schema_version", "plan_schema_version"):
                 for version in (True, False, -1, 2, 1.0, "0", None):
                     report = copy.deepcopy(self.report)
-                    target = report if field == "schema_version" else report["plan"]
+                    target = report if field == "schema_version" else obj(report["plan"])
                     target[field] = version
                     with self.subTest(field=field, version=version), self.assertRaisesRegex(ValueError, "schema"):
-                        summary.validate(report, "check")
+                        _ = summary.validate(report, "check")
 
-    def test_plan_order_statuses_names_descriptions_and_integrity(self):
-        self.report["results"].append(
-            dict(id="please-snapshot", kind="integrity", status="ERROR", blocking=True, duration_ms=0, reason="Incomplete <snapshot>")
+    def test_plan_order_statuses_names_descriptions_and_integrity(self) -> None:
+        self.results().append(
+            {
+                "id": "please-snapshot",
+                "kind": "integrity",
+                "status": "ERROR",
+                "blocking": True,
+                "duration_ms": 0,
+                "reason": "Incomplete <snapshot>",
+            }
         )
         self.save()
         result = self.run_action(2)
@@ -136,8 +207,8 @@ class SummaryTests(unittest.TestCase):
         self.assertIn("Incomplete &#60;snapshot&#62;", text)
         self.assertEqual((self.root / "invocations").read_text().splitlines(), ["run", "--at", "check"])
 
-    def test_checks_only_preserves_arguments_exit_and_summary(self):
-        self.report["plan"]["at"] = "release-candidate"
+    def test_checks_only_preserves_arguments_exit_and_summary(self) -> None:
+        self.plan()["at"] = "release-candidate"
         self.save()
         for enabled in ("true", "false"):
             for code in (0, 1, 2):
@@ -156,13 +227,13 @@ class SummaryTests(unittest.TestCase):
                         self.assertIn("Please Behave — release&#45;candidate", self.output.read_text())
                         self.assertIn("Description 0", self.output.read_text())
 
-    def test_invalid_checks_only_does_not_execute_or_summarize(self):
+    def test_invalid_checks_only_does_not_execute_or_summarize(self) -> None:
         result = self.run_action(PLEASE_CHECKS_ONLY="yes")
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse((self.root / "invocations").exists())
         self.assertFalse(self.output.exists())
 
-    def test_gateway_disabled_leaves_governance_exit_and_output_unchanged(self):
+    def test_gateway_disabled_leaves_governance_exit_and_output_unchanged(self) -> None:
         self.save()
         for url_env in ({}, {"PLEASE_GATEWAY_URL_INPUT": ""}):
             with self.subTest(url_env=url_env):
@@ -175,7 +246,7 @@ class SummaryTests(unittest.TestCase):
                 self.assertNotIn("add-mask", result.stdout)
                 self.assertNotIn("Attestation delivery", self.output.read_text())
 
-    def test_publish_runs_after_each_verdict_and_hides_command_output(self):
+    def test_publish_runs_after_each_verdict_and_hides_command_output(self) -> None:
         url = "https://gateway.example.org"
         for verdict, code in (("PASS", 0), ("FAIL", 1), ("ERROR", 2)):
             with self.subTest(verdict=verdict):
@@ -195,7 +266,7 @@ class SummaryTests(unittest.TestCase):
                 self.assertIn(f"CLI aggregate outcome: **{verdict}**. CLI exit code: **{code}**.", text)
                 self.assertNotIn(url, text)
 
-    def test_publish_failure_policy_preserves_governance_status_and_masks_url(self):
+    def test_publish_failure_policy_preserves_governance_status_and_masks_url(self) -> None:
         self.save()
         url = "https://gateway.example.org/%0A\r\n::error::untrusted"
         for code, required, summarize, expected in (
@@ -221,22 +292,22 @@ class SummaryTests(unittest.TestCase):
                     self.assertNotIn("gateway.example.org", output)
                     self.assertNotIn("untrusted", output)
 
-    def test_publish_success_with_summary_disabled(self):
+    def test_publish_success_with_summary_disabled(self) -> None:
         self.save()
         result = self.run_action(PLEASE_GATEWAY_URL_INPUT="https://gateway.example.org", PLEASE_SUMMARY="false")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("publish", (self.root / "invocations").read_text().splitlines())
         self.assertFalse(self.output.exists())
 
-    def test_publish_cannot_send_a_previous_report_if_run_saved_nothing(self):
-        (self.reports / "7.json").write_text(json.dumps(self.report))
+    def test_publish_cannot_send_a_previous_report_if_run_saved_nothing(self) -> None:
+        _ = (self.reports / "7.json").write_text(json.dumps(self.report))
         result = self.run_action(2, PLEASE_GATEWAY_URL_INPUT="https://gateway.example.org")
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertEqual((self.root / "invocations").read_text().splitlines(), ["run", "--at", "check"])
         self.assertIn("::warning::Please Behave attestation delivery failed", result.stdout)
         self.assertIn("The current invocation did not save an identifiable report.", self.output.read_text())
 
-    def test_opt_in_registers_after_success_and_summarizes_even_when_run_summary_is_disabled(self):
+    def test_opt_in_registers_after_success_and_summarizes_even_when_run_summary_is_disabled(self) -> None:
         self.save()
         url = "https://gateway.example.org"
         result = self.run_action(
@@ -258,15 +329,18 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(result.stdout.splitlines(), [f"::add-mask::{url}"])
         self.assertEqual(result.stderr, "")
 
-    def test_delivery_inherits_github_oidc_request_environment_without_api_key(self):
+    def test_delivery_inherits_github_oidc_request_environment_without_api_key(self) -> None:
         self.save()
-        self.env.pop("PLEASE_GATEWAY_KEY")
+        _ = self.env.pop("PLEASE_GATEWAY_KEY")
+        oidc_request = {
+            "ACTIONS_ID_TOKEN_REQUEST_URL": "https://oidc.example.org/token",
+            "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "synthetic-request-token",
+        }
         result = self.run_action(
             PLEASE_GATEWAY_URL_INPUT="https://gateway.example.org",
             PLEASE_REGISTER="true",
             PLEASE_PUBLISH_REQUIRED="true",
-            ACTIONS_ID_TOKEN_REQUEST_URL="https://oidc.example.org/token",
-            ACTIONS_ID_TOKEN_REQUEST_TOKEN="synthetic-request-token",
+            **oidc_request,
             REGISTER_OUTCOMES="created lint",
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -274,7 +348,7 @@ class SummaryTests(unittest.TestCase):
         self.assertIn("created lint", text)
         self.assertIn("Attestation delivery: **Accepted.**", text)
 
-    def test_registration_conflict_and_transport_failure_fail_the_step_with_safe_output(self):
+    def test_registration_conflict_and_transport_failure_fail_the_step_with_safe_output(self) -> None:
         self.save()
         url = "https://gateway.example.org"
         for outcomes in ("conflict (content changed without a new version) lint 1.0 (checks/lint)", ""):
@@ -298,7 +372,7 @@ class SummaryTests(unittest.TestCase):
                     self.assertNotIn(url, output)
                     self.assertNotIn("synthetic-key", output)
 
-    def test_failed_run_skips_registration_and_keeps_publishing(self):
+    def test_failed_run_skips_registration_and_keeps_publishing(self) -> None:
         self.save()
         url = "https://gateway.example.org"
         result = self.run_action(2, PLEASE_GATEWAY_URL_INPUT=url, PLEASE_REGISTER="true")
@@ -306,28 +380,28 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual((self.root / "invocations").read_text().splitlines(), ["run", "--at", "check", "publish", "--gateway-url", url])
         self.assertNotIn("Rule version registration", self.output.read_text())
 
-    def test_registration_requires_gateway_even_with_run_summary_disabled(self):
+    def test_registration_requires_gateway_even_with_run_summary_disabled(self) -> None:
         result = self.run_action(PLEASE_REGISTER="true", PLEASE_SUMMARY="false")
         self.assertEqual(result.returncode, 1)
         self.assertEqual((self.root / "invocations").read_text().splitlines(), ["run", "--at", "check"])
         self.assertIn("The gateway-url input is required when register is true.", self.output.read_text())
 
-    def test_success_and_advisory_failure_use_cli_aggregate(self):
-        self.report["plan"]["scheduled"] = self.report["plan"]["scheduled"][:2]
-        self.report["results"] = self.report["results"][-2:]
+    def test_success_and_advisory_failure_use_cli_aggregate(self) -> None:
+        self.plan()["scheduled"] = self.rules()[:2]
+        self.report["results"] = self.results()[-2:]
         self.report["overall"] = "PASS"
         self.save()
         self.assertEqual(self.run_action().returncode, 0)
         self.assertIn("**PASS**", self.output.read_text())
         self.assertIn("FAIL (non-blocking)", self.output.read_text())
 
-    def test_external_id_is_hidden_and_unnamed_rules_use_short_id(self):
+    def test_external_id_is_hidden_and_unnamed_rules_use_short_id(self) -> None:
         identity = "git:" + "a" * 64 + ":rulesets/multi-point/security:1:secret-scan"
-        self.report["plan"]["scheduled"][0].update(id=identity, name="Secret scan")
-        self.report["results"][-1]["id"] = identity
+        self.rules()[0].update(id=identity, name="Secret scan")
+        self.results()[-1]["id"] = identity
         unnamed = "git:" + "b" * 64 + ":rulesets/multi-point/security:1:sensitive-files"
-        self.report["plan"]["scheduled"][1].update(id=unnamed, name=None)
-        self.report["results"][-2]["id"] = unnamed
+        self.rules()[1].update(id=unnamed, name=None)
+        self.results()[-2]["id"] = unnamed
         self.save()
         self.assertEqual(self.run_action().returncode, 0)
         text = self.output.read_text()
@@ -336,16 +410,16 @@ class SummaryTests(unittest.TestCase):
         self.assertNotIn("git&#58;", text)
         self.assertNotIn("technical ID", text)
 
-    def test_generic_review_findings_trigger_skips_and_nonexecution_are_visible(self):
-        rule = self.report["plan"]["scheduled"][1]
+    def test_generic_review_findings_trigger_skips_and_nonexecution_are_visible(self) -> None:
+        rule = self.rules()[1]
         rule.update(kind="review", name="Project guidance")
-        result = next(item for item in self.report["results"] if item["id"] == rule["id"])
+        result = next(item for item in self.results() if item["id"] == rule["id"])
         result.update(
             kind="review",
             reason="Needs <clearer> guidance",
-            findings=[dict(path="GUIDANCE.md", line=12, message="[unsafe](https://example.com) <img>")],
+            findings=[{"path": "GUIDANCE.md", "line": 12, "message": "[unsafe](https://example.com) <img>"}],
         )
-        self.report["plan"]["omitted"] = [dict(rule=dict(id="other", kind="review", name="Other review"), reason="trigger_not_matched")]
+        self.plan()["omitted"] = [{"rule": {"id": "other", "kind": "review", "name": "Other review"}, "reason": "trigger_not_matched"}]
         for status in ("PASS", "FAIL", "ERROR", "NOT_RUN", "CANCELLED"):
             with self.subTest(status=status):
                 result["status"] = status
@@ -360,9 +434,9 @@ class SummaryTests(unittest.TestCase):
                 self.assertNotIn("<img>", text)
                 self.assertIn("Other review: not selected because its change trigger did not match", text)
 
-    def test_review_findings_are_bounded(self):
-        self.report["plan"]["scheduled"][0]["kind"] = "review"
-        self.report["results"][-1].update(kind="review", findings=[dict(message=f"finding {i}") for i in range(21)])
+    def test_review_findings_are_bounded(self) -> None:
+        self.rules()[0]["kind"] = "review"
+        self.results()[-1].update(kind="review", findings=[{"message": f"finding {i}"} for i in range(21)])
         self.save()
         self.assertEqual(self.run_action().returncode, 0)
         text = self.output.read_text()
@@ -370,8 +444,8 @@ class SummaryTests(unittest.TestCase):
         self.assertNotIn("finding 20", text)
         self.assertIn("Findings truncated", text)
 
-    def test_previous_report_is_never_rendered(self):
-        (self.reports / "7.json").write_bytes(b"previous report")
+    def test_previous_report_is_never_rendered(self) -> None:
+        _ = (self.reports / "7.json").write_bytes(b"previous report")
         for code in (0, 1, 2, 7, 126):
             result = self.run_action(code)
             self.assertEqual(result.returncode, code)
@@ -381,12 +455,12 @@ class SummaryTests(unittest.TestCase):
             self.assertEqual((self.reports / "7.json").read_bytes(), b"previous report")
             self.assertEqual([entry.name for entry in self.reports.iterdir()], ["7.json"])
 
-    def test_newest_new_report_is_rendered_and_repeated_calls_append(self):
-        (self.reports / "9.json").write_text("stale")
-        (self.reports / "10.json").write_text("stale")
-        self.output.write_text("Other tool\n")
+    def test_newest_new_report_is_rendered_and_repeated_calls_append(self) -> None:
+        _ = (self.reports / "9.json").write_text("stale")
+        _ = (self.reports / "10.json").write_text("stale")
+        _ = self.output.write_text("Other tool\n")
         for point in ("check", "custom"):
-            self.report["plan"]["at"] = point
+            self.plan()["at"] = point
             self.save()
             self.assertEqual(self.run_action(1, PLEASE_EXECUTION_POINT_INPUT=point).returncode, 1)
         text = self.output.read_text()
@@ -395,51 +469,51 @@ class SummaryTests(unittest.TestCase):
         self.assertIn("— check", text)
         self.assertIn("— custom", text)
         self.assertEqual((self.reports / "10.json").read_text(), "stale")
-        self.assertEqual(json.loads((self.reports / "12.json").read_text())["plan"]["at"], "custom")
+        self.assertEqual(obj(load(self.reports / "12.json")["plan"])["at"], "custom")
 
-    def test_bad_reports_produce_diagnostics_and_preserve_exit(self):
-        variants = [None, [], {**self.report, "schema_version": 999}]
+    def test_bad_reports_produce_diagnostics_and_preserve_exit(self) -> None:
+        variants: list[object] = [None, [], {**self.report, "schema_version": 999}]
         for field, value in (("plan_schema_version", 99), ("at", "wrong")):
             report = copy.deepcopy(self.report)
-            report["plan"][field] = value
+            obj(report["plan"])[field] = value
             variants.append(report)
         report = copy.deepcopy(self.report)
-        report["results"].pop()
+        _ = objects(report["results"]).pop()
         variants.append(report)
         report = copy.deepcopy(self.report)
-        report["results"].append(report["results"][0])
+        objects(report["results"]).append(objects(report["results"])[0])
         variants.append(report)
         report = copy.deepcopy(self.report)
-        report["results"][0]["blocking"] = False
+        objects(report["results"])[0]["blocking"] = False
         variants.append(report)
         report = copy.deepcopy(self.report)
-        report["results"][0]["status"] = "SKIPPED"
+        objects(report["results"])[0]["status"] = "SKIPPED"
         variants.append(report)
         report = copy.deepcopy(self.report)
-        report["plan"]["scheduled"][0]["id"] = "unknown"
+        objects(obj(report["plan"])["scheduled"])[0]["id"] = "unknown"
         variants.append(report)
         for report in variants:
             with self.subTest(report=report):
-                self.fixture.write_text("{broken" if report is None else json.dumps(report))
+                _ = self.fixture.write_text("{broken" if report is None else json.dumps(report))
                 self.output.unlink(missing_ok=True)
                 self.assertEqual(self.run_action(7).returncode, 7)
                 self.assertIn("Summary unavailable", self.output.read_text())
                 self.assertNotIn("| Plan |", self.output.read_text())
 
-    def test_empty_plan_and_unsuccessful_exit_cannot_claim_success(self):
+    def test_empty_plan_and_unsuccessful_exit_cannot_claim_success(self) -> None:
         self.save({**self.report, "overall": "PASS", "results": [], "plan": {"plan_schema_version": 1, "at": "check", "scheduled": []}})
         self.assertEqual(self.run_action(2).returncode, 2)
         text = self.output.read_text()
         self.assertIn("No rules were scheduled", text)
         self.assertIn("Invocation exited unsuccessfully", text)
 
-    def test_disabled_summary_does_not_touch_reports_or_summary(self):
-        (self.reports / "1.json").write_text("stale")
+    def test_disabled_summary_does_not_touch_reports_or_summary(self) -> None:
+        _ = (self.reports / "1.json").write_text("stale")
         self.assertEqual(self.run_action(7, PLEASE_SUMMARY="false").returncode, 7)
         self.assertEqual([entry.name for entry in self.reports.iterdir()], ["1.json"])
         self.assertFalse(self.output.exists())
 
-    def test_symlinked_report_directory_and_append_failures_do_not_change_exit(self):
+    def test_symlinked_report_directory_and_append_failures_do_not_change_exit(self) -> None:
         elsewhere = self.root / "elsewhere"
         elsewhere.mkdir()
         self.reports.rmdir()
@@ -455,9 +529,9 @@ class SummaryTests(unittest.TestCase):
             self.assertEqual(result.returncode, code)
             self.assertIn("could not append", result.stdout)
 
-    def test_rendering_failure_is_diagnostic_and_original_exit_is_retained(self):
+    def test_rendering_failure_is_diagnostic_and_original_exit_is_retained(self) -> None:
         self.save()
-        with patch.dict(os.environ, self.env), patch.object(summary, "render", side_effect=ValueError("render failed")):
+        with patch.dict(os.environ, self.env), patch.object(module, "render", side_effect=ValueError("render failed")):
             previous = Path.cwd()
             try:
                 os.chdir(self.root)
@@ -466,14 +540,14 @@ class SummaryTests(unittest.TestCase):
                 os.chdir(previous)
         self.assertIn("render failed", self.output.read_text())
 
-    def test_escaping_and_byte_limit(self):
+    def test_escaping_and_byte_limit(self) -> None:
         escaped = summary.escape("<img>|[link](url)\n@user & `code`")
         self.assertIn("&#60;img&#62;&#124;&#91;link&#93;", escaped)
         self.assertIn("&#64;user", escaped)
         self.assertNotIn("\n", escaped)
-        self.report["plan"]["scheduled"][0].update(name="<img>|[link](url)\n@user", description="🦊" * 2000)
+        self.rules()[0].update(name="<img>|[link](url)\n@user", description="🦊" * 2000)
         self.save()
-        self.output.write_text("x" * (summary.SUMMARY_BYTES - 4000))
+        _ = self.output.write_text("x" * (summary.SUMMARY_BYTES - 4000))
         self.assertEqual(self.run_action().returncode, 0)
         text = self.output.read_text()
         self.assertNotIn("<img>", text)
@@ -483,4 +557,4 @@ class SummaryTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    _ = unittest.main()

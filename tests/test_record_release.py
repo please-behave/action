@@ -1,27 +1,40 @@
 """Offline tests of release recording with a mocked CLI."""
 
 import os
-from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
+from typing import final, override
 
 ROOT = Path(__file__).resolve().parents[1]
 URL = "https://gateway.example.org"
 
 
+@final
 class RecordReleaseTests(unittest.TestCase):
-    def setUp(self):
+    def __init__(self, method_name: str = "runTest", /) -> None:
+        super().__init__(method_name)
+        self.root = Path()
+        self.output = Path()
+        self.env: dict[str, str] = {}
+
+    @override
+    def setUp(self) -> None:
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.output = self.root / "summary.md"
         tool = self.root / "please"
-        tool.write_text(
-            '#!/bin/sh\nprintf "%s\\n" "$@" > "$INVOCATION"\n'
-            'printf "%s\\n" "${STDOUT:-}"\nprintf "diagnostic for %s\\n" "$3" >&2\n'
-            'if [ -n "${CONFLICT:-}" ]; then echo "Release version conflicts with a recorded commit." >&2; fi\n'
-            'exit "${RESULT:-0}"\n'
+        _ = tool.write_text(
+            """\
+#!/bin/sh
+printf "%s\\n" "$@" > "$INVOCATION"
+printf "%s\\n" "${STDOUT:-}"
+printf "diagnostic for %s\\n" "$3" >&2
+if [ -n "${CONFLICT:-}" ]; then echo "Release version conflicts with a recorded commit." >&2; fi
+exit "${RESULT:-0}"
+"""
         )
         tool.chmod(0o755)
         self.env = dict(
@@ -32,18 +45,18 @@ class RecordReleaseTests(unittest.TestCase):
             GITHUB_STEP_SUMMARY=str(self.output),
             INVOCATION=str(self.root / "invocation"),
         )
-        self.env.pop("PLEASE_RELEASE_COMMIT", None)
-        self.env.pop("PLEASE_PUBLISH_REQUIRED", None)
+        _ = self.env.pop("PLEASE_RELEASE_COMMIT", None)
+        _ = self.env.pop("PLEASE_PUBLISH_REQUIRED", None)
 
-    def run_script(self, **env):
+    def run_script(self, **env: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            ["python3", str(ROOT / "scripts/record-release.py")], env=dict(self.env, **env), capture_output=True, text=True
+            ["python3", str(ROOT / "scripts/record-release.py")], env=dict(self.env, **env), capture_output=True, text=True, check=False
         )
 
-    def summary(self):
+    def summary(self) -> str:
         return self.output.read_text()
 
-    def test_recorded_and_unchanged_pass_arguments_and_report_outcome(self):
+    def test_recorded_and_unchanged_pass_arguments_and_report_outcome(self) -> None:
         for stdout, outcome in (("Release recorded.", "Recorded"), ("Release already known.", "Unchanged")):
             with self.subTest(outcome=outcome):
                 self.output.unlink(missing_ok=True)
@@ -58,11 +71,11 @@ class RecordReleaseTests(unittest.TestCase):
                 self.assertNotIn("<b>", self.summary())
                 self.assertIn(f"::add-mask::{URL}", result.stdout)
 
-    def test_commit_is_omitted_by_default(self):
+    def test_commit_is_omitted_by_default(self) -> None:
         self.assertEqual(self.run_script(STDOUT="Release recorded.").returncode, 0)
         self.assertNotIn("--commit", (self.root / "invocation").read_text())
 
-    def test_conflict_warns_and_fails_only_when_publishing_is_required(self):
+    def test_conflict_warns_and_fails_only_when_publishing_is_required(self) -> None:
         for required, code in (("false", 0), ("true", 1)):
             with self.subTest(required=required):
                 self.output.unlink(missing_ok=True)
@@ -72,7 +85,7 @@ class RecordReleaseTests(unittest.TestCase):
                 self.assertIn("**Conflict.**", self.summary())
                 self.assertNotIn(URL, result.stdout.replace(f"::add-mask::{URL}", "") + result.stderr + self.summary())
 
-    def test_failure_warns_and_fails_only_when_publishing_is_required(self):
+    def test_failure_warns_and_fails_only_when_publishing_is_required(self) -> None:
         for required, code in (("false", 0), ("true", 1)):
             with self.subTest(required=required):
                 self.output.unlink(missing_ok=True)
@@ -82,25 +95,25 @@ class RecordReleaseTests(unittest.TestCase):
                 self.assertIn("exit status 2", self.summary())
                 self.assertNotIn("diagnostic", self.summary() + result.stdout + result.stderr)
 
-    def test_success_without_a_known_outcome_is_a_failure(self):
+    def test_success_without_a_known_outcome_is_a_failure(self) -> None:
         result = self.run_script(STDOUT="something else", PLEASE_PUBLISH_REQUIRED="true")
         self.assertEqual(result.returncode, 1)
         self.assertIn("**Failed.**", self.summary())
 
-    def test_missing_gateway_url_skips_and_says_so(self):
+    def test_missing_gateway_url_skips_and_says_so(self) -> None:
         result = self.run_script(PLEASE_GATEWAY_URL_INPUT="", PLEASE_PUBLISH_REQUIRED="true")
         self.assertEqual(result.returncode, 0)
         self.assertFalse((self.root / "invocation").exists())
         self.assertIn("::notice::", result.stdout)
         self.assertIn("skipped", self.summary())
 
-    def test_commit_without_version_is_rejected(self):
+    def test_commit_without_version_is_rejected(self) -> None:
         result = self.run_script(PLEASE_RELEASE_VERSION="", PLEASE_RELEASE_COMMIT="ab" * 20)
         self.assertEqual(result.returncode, 1)
         self.assertIn("::error::", result.stdout)
         self.assertFalse((self.root / "invocation").exists())
 
-    def test_action_runs_the_script_independently_of_run(self):
+    def test_action_runs_the_script_independently_of_run(self) -> None:
         metadata = (ROOT / "action.yml").read_text()
         step = metadata.split("- name: Record release")[1]
         self.assertIn("if: inputs.release-version != '' || inputs.release-commit != ''", step)
@@ -108,4 +121,4 @@ class RecordReleaseTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    _ = unittest.main()

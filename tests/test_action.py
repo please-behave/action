@@ -3,20 +3,31 @@
 import hashlib
 import io
 import os
-from pathlib import Path
 import subprocess
 import tarfile
 import tempfile
 import unittest
+from pathlib import Path
+from typing import final, override
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
+@final
 class ActionTests(unittest.TestCase):
-    def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temporary.cleanup)
-        self.root = Path(self.temporary.name)
+    def __init__(self, method_name: str = "runTest", /) -> None:
+        super().__init__(method_name)
+        self.root = Path()
+        self.tools = Path()
+        self.assets = Path()
+        self.path_file = Path()
+        self.env: dict[str, str] = {}
+
+    @override
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
         self.tools = self.root / "tools"
         self.tools.mkdir()
         self.assets = self.root / "assets"
@@ -40,13 +51,13 @@ class ActionTests(unittest.TestCase):
             INVOCATION=str(self.root / "invocation"),
         )
         curl = self.tools / "curl"
-        curl.write_text(
+        _ = curl.write_text(
             '#!/bin/bash\nset -eu\nurl="${@: -3:1}"\nprintf "%s\\n" "$url" >> "$DOWNLOADS"\ncp "$ASSETS/${url##*/}" "${@: -1}"\n'
         )
         curl.chmod(0o755)
         self.archive("x86_64-unknown-linux-gnu")
 
-    def archive(self, target, version="v1.2.3", member="please", kind=tarfile.REGTYPE):
+    def archive(self, target: str, version: str = "v1.2.3", member: str = "please", kind: bytes = tarfile.REGTYPE) -> None:
         name = f"please-{version}-{target}"
         data = b'#!/bin/sh\nprintf "%s\\n" "$@" > "$INVOCATION"\nexit "${RESULT:-0}"\n'
         with tarfile.open(self.assets / f"{name}.tar.gz", "w:gz") as archive:
@@ -58,12 +69,14 @@ class ActionTests(unittest.TestCase):
             info.mode = 0o755
             archive.addfile(info, io.BytesIO(data))
         digest = hashlib.sha256((self.assets / f"{name}.tar.gz").read_bytes()).hexdigest()
-        (self.assets / "SHA256SUMS").write_text(f"{digest}  {name}.tar.gz\n")
+        _ = (self.assets / "SHA256SUMS").write_text(f"{digest}  {name}.tar.gz\n")
 
-    def install(self, **env):
-        return subprocess.run(["bash", str(ROOT / "scripts/install.sh")], env=dict(self.env, **env), capture_output=True, text=True)
+    def install(self, **env: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["bash", str(ROOT / "scripts/install.sh")], env=dict(self.env, **env), capture_output=True, text=True, check=False
+        )
 
-    def test_install_only_exports_path_without_execution(self):
+    def test_install_only_exports_path_without_execution(self) -> None:
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stderr)
         installed = Path(self.path_file.read_text().strip()) / "please"
@@ -76,10 +89,11 @@ class ActionTests(unittest.TestCase):
             env=dict(self.env, PATH=str(installed.parent) + os.pathsep + self.env["PATH"]),
             capture_output=True,
             text=True,
+            check=False,
         )
         self.assertEqual(result.stdout.strip(), str(installed))
 
-    def test_execution_point_is_one_argument_and_status_is_preserved(self):
+    def test_execution_point_is_one_argument_and_status_is_preserved(self) -> None:
         self.assertEqual(self.install().returncode, 0)
         metadata = (ROOT / "action.yml").read_text()
         self.assertIn("if: inputs.run == 'true'", metadata)
@@ -105,14 +119,15 @@ class ActionTests(unittest.TestCase):
                     cwd=self.root,
                     capture_output=True,
                     text=True,
+                    check=False,
                 )
                 self.assertEqual(result.returncode, status, result.stderr)
                 self.assertEqual(invocation.read_text().splitlines(), ["run", "--at", point])
                 self.assertFalse((self.root / "unexpected").exists())
 
-    def test_existing_cli_skips_downloads_and_does_not_require_a_version(self):
+    def test_existing_cli_skips_downloads_and_does_not_require_a_version(self) -> None:
         tool = self.tools / "please"
-        tool.write_text("#!/bin/sh\nexit 0\n")
+        _ = tool.write_text("#!/bin/sh\nexit 0\n")
         tool.chmod(0o755)
         result = self.install(PLEASE_INSTALL="false", PLEASE_VERSION="", RUNNER_OS="unused")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -125,11 +140,11 @@ class ActionTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("please is missing from PATH", result.stderr)
 
-    def test_arm64_archive(self):
+    def test_arm64_archive(self) -> None:
         self.archive("aarch64-unknown-linux-gnu")
         self.assertEqual(self.install(RUNNER_ARCH="ARM64").returncode, 0)
 
-    def test_macos_archives_and_checksum_verification(self):
+    def test_macos_archives_and_checksum_verification(self) -> None:
         for arch, target in (("X64", "x86_64-apple-darwin"), ("ARM64", "aarch64-apple-darwin")):
             with self.subTest(arch=arch):
                 self.archive(target)
@@ -139,13 +154,13 @@ class ActionTests(unittest.TestCase):
                 self.assertIn(f"please-v1.2.3-{target}.tar.gz", (self.root / "downloads").read_text())
                 self.assertTrue(os.access(Path(self.path_file.read_text().strip()) / "please", os.X_OK))
                 self.path_file.unlink()
-                (self.assets / "SHA256SUMS").write_text("0" * 64 + f"  please-v1.2.3-{target}.tar.gz\n")
+                _ = (self.assets / "SHA256SUMS").write_text("0" * 64 + f"  please-v1.2.3-{target}.tar.gz\n")
                 result = self.install(RUNNER_OS="macOS", RUNNER_ARCH=arch)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse(self.path_file.exists())
                 self.assertFalse(list(self.root.glob("please-download.*")))
 
-    def test_exact_version_selects_cli_release_urls(self):
+    def test_exact_version_selects_cli_release_urls(self) -> None:
         self.archive("x86_64-unknown-linux-gnu", version="v2.3.4")
         result = self.install(PLEASE_VERSION="v2.3.4", PLEASE_RUN="true")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -156,7 +171,7 @@ class ActionTests(unittest.TestCase):
         )
         self.assertFalse((self.root / "invocation").exists())
 
-    def test_missing_or_symlink_executable_is_rejected(self):
+    def test_missing_or_symlink_executable_is_rejected(self) -> None:
         for member, kind in (("wrong-name", tarfile.REGTYPE), ("please", tarfile.SYMTYPE)):
             with self.subTest(member=member, kind=kind):
                 self.archive("x86_64-unknown-linux-gnu", member=member, kind=kind)
@@ -165,17 +180,17 @@ class ActionTests(unittest.TestCase):
                 self.assertFalse(self.path_file.exists())
                 self.assertFalse(list(self.root.glob("please-download.*")))
 
-    def test_corrupt_archive_is_rejected_after_checksum_verification(self):
+    def test_corrupt_archive_is_rejected_after_checksum_verification(self) -> None:
         archive = next(self.assets.glob("*.tar.gz"))
-        archive.write_bytes(b"not a gzip archive")
+        _ = archive.write_bytes(b"not a gzip archive")
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-        (self.assets / "SHA256SUMS").write_text(f"{digest}  {archive.name}\n")
+        _ = (self.assets / "SHA256SUMS").write_text(f"{digest}  {archive.name}\n")
         result = self.install()
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(self.path_file.exists())
         self.assertFalse(list(self.root.glob("please-download.*")))
 
-    def test_invalid_inputs_and_platforms_fail_before_installation(self):
+    def test_invalid_inputs_and_platforms_fail_before_installation(self) -> None:
         for env in (
             {"PLEASE_VERSION": ""},
             {"PLEASE_VERSION": "latest"},
@@ -209,15 +224,15 @@ class ActionTests(unittest.TestCase):
                 self.assertFalse(self.path_file.exists())
                 self.assertFalse((self.root / "downloads").exists())
 
-    def test_download_and_checksum_failures_do_not_export_path(self):
+    def test_download_and_checksum_failures_do_not_export_path(self) -> None:
         valid = (self.assets / "SHA256SUMS").read_text()
         for sums in ("", valid * 2, valid.replace("x86_64", "wrong"), "0" * 64 + "  please-v1.2.3-x86_64-unknown-linux-gnu.tar.gz\n"):
-            (self.assets / "SHA256SUMS").write_text(sums)
+            _ = (self.assets / "SHA256SUMS").write_text(sums)
             result = self.install()
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("Please Behave installation failed", result.stderr)
             self.assertFalse(self.path_file.exists())
-        (self.assets / "SHA256SUMS").write_text(valid)
+        _ = (self.assets / "SHA256SUMS").write_text(valid)
         next(self.assets.glob("*.tar.gz")).unlink()
         self.assertNotEqual(self.install().returncode, 0)
         self.assertFalse(self.path_file.exists())
@@ -228,4 +243,4 @@ class ActionTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    _ = unittest.main()

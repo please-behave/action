@@ -2,24 +2,28 @@
 
 import html
 import os
-from pathlib import Path
 import sys
+from pathlib import Path
 
 
-def verify(root, passing_outcome, passing_conclusion, failing_outcome, failing_conclusion):
+def verify(root: Path, passing_outcome: str, passing_conclusion: str, failing_outcome: str, failing_conclusion: str) -> None:
     if (passing_outcome, passing_conclusion) != ("success", "success"):
-        raise ValueError(f"Expected successful Action invocation; got {passing_outcome}/{passing_conclusion}.")
+        message = f"Expected successful Action invocation; got {passing_outcome}/{passing_conclusion}."
+        raise ValueError(message)
     # outcome precedes continue-on-error; conclusion includes its effect.
     if (failing_outcome, failing_conclusion) != ("failure", "success"):
-        raise ValueError(f"Expected tolerated Action failure; got {failing_outcome}/{failing_conclusion}.")
+        message = f"Expected tolerated Action failure; got {failing_outcome}/{failing_conclusion}."
+        raise ValueError(message)
     for point, outcome, code in (("summary-first", "PASS", 0), ("summary-second", "FAIL", 1)):
         text = (root / f"{point}.md").read_text()
         expected = (f"— {point}", f"**{outcome}**", f"CLI exit code: **{code}**", "| 1/1 |", "Hosted composite summary acceptance")
         if text.count("## Please Behave") != 1 or not all(value in html.unescape(text) for value in expected):
-            raise ValueError(f"Unexpected summary content for {point}:\n{text}")
+            message = f"Unexpected summary content for {point}:\n{text}"
+            raise ValueError(message)
         other = "summary-second" if point == "summary-first" else "summary-first"
         if f"— {other}" in html.unescape(text):
-            raise ValueError(f"Summary for {point} contains another invocation's heading.")
+            message = f"Summary for {point} contains another invocation's heading."
+            raise ValueError(message)
 
 
 if __name__ == "__main__":

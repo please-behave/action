@@ -15,7 +15,7 @@ success_criteria:
 out_of_scope:
   - description: Tests of imported rules.
   - description: Formatting of the test code.
-    owner: format-python
+    owner: python-format
 limitations:
   - A test location outside the three listed roots is not run until the runner names it.
   - Only Python tests are run.

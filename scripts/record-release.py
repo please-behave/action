@@ -9,14 +9,14 @@ OUTCOMES = {"Release recorded.": "Recorded", "Release already known.": "Unchange
 FAILURES = {"conflicts with a recorded commit": ("Conflict", "The version conflicts with a release recorded for another commit.")}
 
 
-def main():
+def main() -> int:
     version = os.environ.get("PLEASE_RELEASE_VERSION", "")
     commit = os.environ.get("PLEASE_RELEASE_COMMIT", "")
     if not version:
         print("::error::release-version is required when release-commit is set.", flush=True)
         return 1
 
-    def record(gateway_url):
+    def record(gateway_url: str) -> tuple[str | None, str | None]:
         command = ["please", "record", "release", f"--gateway-url={gateway_url}", f"--version={version}"]
         if commit:
             command.append(f"--commit={commit}")

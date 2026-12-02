@@ -1,35 +1,54 @@
 import importlib.util
 import json
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
+from types import ModuleType
+from typing import Protocol, cast, final
 
 ROOT = Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location("coverage_metrics", ROOT / ".github/scripts/write-coverage-metrics.py")
-coverage_metrics = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(coverage_metrics)
 
 
+class CoverageMetricsModule(Protocol):
+    def write_metrics(self, report_path: Path, output_dir: Path) -> None: ...
+
+
+def load_module(name: str, relative: str) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(name, ROOT / relative)
+    if spec is None or spec.loader is None:
+        message = f"{relative} cannot be loaded"
+        raise ImportError(message)
+    loaded = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(loaded)
+    return loaded
+
+
+coverage_metrics = cast(
+    "CoverageMetricsModule", cast("object", load_module("coverage_metrics", ".github/scripts/write-coverage-metrics.py"))
+)
+
+
+@final
 class WriteCoverageMetricsTest(unittest.TestCase):
-    def run_with(self, report):
+    def run_with(self, report: dict[str, dict[str, float]] | None) -> dict[str, object]:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             if report is not None:
-                (root / "coverage.json").write_text(json.dumps(report), encoding="utf-8")
+                _ = (root / "coverage.json").write_text(json.dumps(report), encoding="utf-8")
             coverage_metrics.write_metrics(root / "coverage.json", root / "out")
-            return json.loads((root / "out" / "coverage.json").read_text())
+            return cast("dict[str, object]", json.loads((root / "out" / "coverage.json").read_text()))
 
-    def test_writes_the_report_total_as_badge_metric(self):
+    def test_writes_the_report_total_as_badge_metric(self) -> None:
         result = self.run_with({"totals": {"percent_covered": 87.3456}})
         self.assertEqual(result, {"id": "coverage", "label": "coverage", "value": 87.35, "kind": "percent", "badge": True})
 
-    def test_writes_null_without_a_report(self):
+    def test_writes_null_without_a_report(self) -> None:
         self.assertIsNone(self.run_with(None)["value"])
 
-    def test_rejects_a_report_without_totals(self):
+    def test_rejects_a_report_without_totals(self) -> None:
         with self.assertRaises(KeyError):
-            self.run_with({})
+            _ = self.run_with({})
 
 
 if __name__ == "__main__":
-    unittest.main()
+    _ = unittest.main()

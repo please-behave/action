@@ -1,0 +1,7 @@
+{
+  "typeCheckingMode": "all",
+  "executionEnvironments": [
+    { "root": "scripts" },
+    { "root": "." }
+  ]
+}
