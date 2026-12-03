@@ -18,10 +18,10 @@ die() {
   exit 1
 }
 
-if [ "$PLEASE_RUN" != true ] && [ "$PLEASE_RUN" != false ]; then
+if [ "${PLEASE_RUN:?}" != true ] && [ "$PLEASE_RUN" != false ]; then
   die "run must be true or false."
 fi
-if [ "$PLEASE_SUMMARY" != true ] && [ "$PLEASE_SUMMARY" != false ]; then
+if [ "${PLEASE_SUMMARY:?}" != true ] && [ "$PLEASE_SUMMARY" != false ]; then
   die "summary must be true or false."
 fi
 if [ "${PLEASE_CHECKS_ONLY-false}" != true ] && [ "${PLEASE_CHECKS_ONLY-false}" != false ]; then
@@ -48,7 +48,7 @@ fi
 if ! printf '%s\n' "${PLEASE_VERSION-}" | grep -Eq '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'; then
   die "version must be an exact stable release tag, such as v1.2.3."
 fi
-case "$RUNNER_OS/$RUNNER_ARCH" in
+case "${RUNNER_OS:?}/${RUNNER_ARCH:?}" in
 Linux/X64) target=x86_64-unknown-linux-gnu ;;
 Linux/ARM64) target=aarch64-unknown-linux-gnu ;;
 macOS/X64) target=x86_64-apple-darwin ;;
@@ -58,7 +58,7 @@ macOS/ARM64) target=aarch64-apple-darwin ;;
   ;;
 esac
 
-work=$(mktemp -d "$RUNNER_TEMP/please-download.XXXXXX")
+work=$(mktemp -d "${RUNNER_TEMP:?}/please-download.XXXXXX")
 name="please-$PLEASE_VERSION-$target"
 archive="$name.tar.gz"
 base="https://github.com/please-behave/cli/releases/download/$PLEASE_VERSION"
@@ -78,5 +78,5 @@ fi
 bin="$RUNNER_TEMP/please/bin"
 mkdir -p "$bin"
 install -m 755 "$work/$name/please" "$bin/please"
-printf '%s\n' "$bin" >>"$GITHUB_PATH"
+printf '%s\n' "$bin" >>"${GITHUB_PATH:?}"
 echo "Installed Please Behave $PLEASE_VERSION ($target)."

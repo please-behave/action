@@ -1,7 +1,7 @@
 #!/bin/sh
 set +x
 set -eu
-set -- run --at "$PLEASE_EXECUTION_POINT_INPUT"
+set -- run --at "${PLEASE_EXECUTION_POINT_INPUT:?}"
 case "${PLEASE_CHECKS_ONLY-false}" in
 true) set -- "$@" --checks-only ;;
 false) ;;
@@ -14,12 +14,13 @@ esac
 if [ "${PLEASE_CHECKS_ONLY-false}" = false ] && [ -z "${PLEASE_CHANGE_BASE:-}" ]; then
   case "${GITHUB_EVENT_NAME:-}" in
   push | pull_request | workflow_dispatch)
-    PLEASE_CHANGE_BASE="$(python3 "$ACTION_DIRECTORY/scripts/change-base.py")"
+    PLEASE_CHANGE_BASE="$(python3 "${ACTION_DIRECTORY:?}/scripts/change-base.py")"
     export PLEASE_CHANGE_BASE
     ;;
+  *) ;;
   esac
 fi
-if [ "$PLEASE_SUMMARY" = false ] && [ -z "${PLEASE_GATEWAY_URL_INPUT:-}" ] && [ "${PLEASE_REGISTER-false}" != true ]; then
+if [ "${PLEASE_SUMMARY:?}" = false ] && [ -z "${PLEASE_GATEWAY_URL_INPUT:-}" ] && [ "${PLEASE_REGISTER-false}" != true ]; then
   exec please "$@"
 fi
 exec python3 "$ACTION_DIRECTORY/scripts/summary.py"

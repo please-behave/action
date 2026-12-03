@@ -2,8 +2,8 @@
 # Build the isolated governance fixture and capture each candidate invocation summary.
 set -eu
 
-echo "REAL_PYTHON=$(command -v python3)" >>"$GITHUB_ENV"
-mv .please "$RUNNER_TEMP/original-please"
+echo "REAL_PYTHON=$(command -v python3)" >>"${GITHUB_ENV:?}"
+mv .please "${RUNNER_TEMP:?}/original-please"
 mkdir -p .please/checks/fixture "$RUNNER_TEMP/summary-tools"
 cat >.please/config.toml <<'EOF'
 project = "Summary acceptance"
@@ -28,4 +28,4 @@ esac
 exit "$result"
 EOF
 chmod +x "$RUNNER_TEMP/summary-tools/python3"
-echo "$RUNNER_TEMP/summary-tools" >>"$GITHUB_PATH"
+echo "$RUNNER_TEMP/summary-tools" >>"${GITHUB_PATH:?}"
