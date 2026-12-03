@@ -36,7 +36,7 @@ target = "LICENSE"
 [[imports]]
 git = "https://github.com/christianpflugradt/repository-catalog.git"
 path = "rulesets/releasable-open-source-software"
-ref = "cf19a7f0d82a7ba445ab6e889943b8bd37ddf766"
+ref = "ac40918be0f311716a77fd62ad1ca4cc0e062cba"
 
 [[imports]]
 git = "https://github.com/christianpflugradt/repository-catalog.git"
