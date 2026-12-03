@@ -43,6 +43,11 @@ git = "https://github.com/christianpflugradt/repository-catalog.git"
 path = "rulesets/python"
 ref = "e09ed026fd0842cfccdeeb62229ea8f1bd219993"
 
+[[imports]]
+git = "https://github.com/christianpflugradt/repository-catalog.git"
+path = "rulesets/shell"
+ref = "e09ed026fd0842cfccdeeb62229ea8f1bd219993"
+
 [[adapter_imports]]
 id = "gemini-flash-lite"
 git = "https://github.com/christianpflugradt/repository-catalog.git"
