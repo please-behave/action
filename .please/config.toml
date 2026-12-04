@@ -1,5 +1,7 @@
 project = "Please Behave Action"
 
+[publish]
+
 [execution_points]
 custom = ["release"]
 
