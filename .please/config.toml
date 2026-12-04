@@ -1,8 +1,5 @@
 project = "Please Behave Action"
 
-[publish]
-auth = "github-oidc"
-
 [execution_points]
 custom = ["release"]
 
