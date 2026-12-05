@@ -80,6 +80,7 @@ class SummaryTests(unittest.TestCase):
             """\
 #!/bin/sh
 printf "%s\\n" "$@" >> "$INVOCATIONS"
+printf "%s:%s\\n" "$1" "${PLEASE_CONTEXT-unset}" >> "$CONTEXTS"
 if [ "${PLEASE_GATEWAY_URL_INPUT+x}" = x ]; then exit 98; fi
 if [ "$1" = register ] || [ "$1" = publish ]; then
   test "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" = https://oidc.example.org/token || exit 99
@@ -116,7 +117,9 @@ exit "${RESULT:-0}"
             GITHUB_STEP_SUMMARY=str(self.output),
             FIXTURE=str(self.fixture),
             INVOCATIONS=str(self.root / "invocations"),
+            CONTEXTS=str(self.root / "contexts"),
         )
+        _ = self.env.pop("PLEASE_CONTEXT", None)
         self.env.update(
             {
                 "ACTIONS_ID_TOKEN_REQUEST_URL": "https://oidc.example.org/token",
@@ -271,6 +274,21 @@ exit "${RESULT:-0}"
                 self.assertIn("Attestation delivery: **Accepted.**", text)
                 self.assertIn(f"CLI aggregate outcome: **{verdict}**. CLI exit code: **{code}**.", text)
                 self.assertNotIn(url, text)
+
+    def test_context_reaches_run_and_publish_only_when_set(self) -> None:
+        url = "https://gateway.example.org"
+        self.save()
+        contexts = self.root / "contexts"
+        for env, expected in (
+            ({"PLEASE_CONTEXT_INPUT": "linux-x64"}, ["run:linux-x64", "publish:linux-x64"]),
+            ({"PLEASE_CONTEXT_INPUT": ""}, ["run:unset", "publish:unset"]),
+            ({}, ["run:unset", "publish:unset"]),
+        ):
+            with self.subTest(env=env):
+                contexts.unlink(missing_ok=True)
+                result = self.run_action(0, PLEASE_GATEWAY_URL_INPUT=url, **env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(contexts.read_text().splitlines(), expected)
 
     def test_publish_failure_policy_preserves_governance_status_and_masks_url(self) -> None:
         self.save()

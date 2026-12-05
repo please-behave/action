@@ -49,6 +49,7 @@ and credentials required by its rules before running the Action.
 | `run` | No | `'true'` | `'true'` executes after preparation; `'false'` skips execution. Other values fail. |
 | `summary` | No | `'true'` | `'true'` appends a run summary; `'false'` skips it. Registration outcomes and delivery failures still appear in the Job Summary. |
 | `gateway-url` | No | None | Gateway origin supplied as a GitHub Actions secret. Enables attestation delivery after the run. Gateway operations require GitHub OIDC and CLI `v2.2.0` or later. |
+| `context` | No | None | Context of the run, for example a matrix entry. Exported as `PLEASE_CONTEXT` for the run, summary and publish steps so the delivered attestation carries it. Without it the attestation is unchanged. The CLI validates the value; this needs a CLI release that supports `PLEASE_CONTEXT`. |
 | `publish-required` | No | `'false'` | `'true'` makes a delivery failure fail an otherwise successful Action step. |
 | `register` | No | `'false'` | `'true'` invokes `please register` after a successful run to register rules, Rule Sets and deployment targets. Requires `gateway-url`. Any registration failure fails the step. |
 | `release-version` | No | None | Records a release with this version after the optional run, also with `run: 'false'`, by invoking `please record release`. Without `gateway-url` the step does nothing and says so. |

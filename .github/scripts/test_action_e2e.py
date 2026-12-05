@@ -43,6 +43,7 @@ class ActionE2ETests(unittest.TestCase):
             heading = f"## Please Behave — {point.replace('-', '&#45;')}"
             outcome = f"CLI aggregate outcome: **{status}**. CLI exit code: **{code}**."
             _ = (self.root / f"{point}.md").write_text(f"{heading}\n{outcome}\n| 1/1 | Hosted composite summary acceptance |\n")
+            _ = (self.root / f"{point}.context").write_text("e2e" if point == "summary-first" else "unset")
 
     def test_only_expected_raw_and_effective_outcomes_pass(self) -> None:
         expected = ("success", "success", "failure", "success")
@@ -53,6 +54,13 @@ class ActionE2ETests(unittest.TestCase):
                 else:
                     with self.assertRaises(ValueError):
                         e2e.verify(self.root, *observed)
+
+    def test_unexpected_context_fails(self) -> None:
+        for point, value in (("summary-first", "unset"), ("summary-first", ""), ("summary-second", "e2e")):
+            with self.subTest(point=point, value=value):
+                _ = (self.root / f"{point}.context").write_text(value)
+                with self.assertRaises(ValueError):
+                    e2e.verify(self.root, "success", "success", "failure", "success")
 
     def test_missing_or_incorrect_summary_fails(self) -> None:
         file = self.root / "summary-second.md"

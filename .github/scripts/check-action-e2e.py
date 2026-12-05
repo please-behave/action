@@ -14,6 +14,10 @@ def verify(root: Path, passing_outcome: str, passing_conclusion: str, failing_ou
     if (failing_outcome, failing_conclusion) != ("failure", "success"):
         message = f"Expected tolerated Action failure; got {failing_outcome}/{failing_conclusion}."
         raise ValueError(message)
+    for point, context in (("summary-first", "e2e"), ("summary-second", "unset")):
+        if (root / f"{point}.context").read_text() != context:
+            message = f"Expected PLEASE_CONTEXT {context!r} for {point}."
+            raise ValueError(message)
     for point, outcome, code in (("summary-first", "PASS", 0), ("summary-second", "FAIL", 1)):
         text = (root / f"{point}.md").read_text()
         expected = (f"— {point}", f"**{outcome}**", f"CLI exit code: **{code}**", "| 1/1 |", "Hosted composite summary acceptance")

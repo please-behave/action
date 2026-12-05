@@ -23,7 +23,10 @@ cat >"$RUNNER_TEMP/summary-tools/python3" <<'EOF'
 "$REAL_PYTHON" "$@"
 result=$?
 case "$1" in
-*/scripts/summary.py) cp "$GITHUB_STEP_SUMMARY" "$RUNNER_TEMP/$PLEASE_EXECUTION_POINT_INPUT.md" ;;
+*/scripts/summary.py)
+  cp "$GITHUB_STEP_SUMMARY" "$RUNNER_TEMP/$PLEASE_EXECUTION_POINT_INPUT.md"
+  printf "%s" "${PLEASE_CONTEXT-unset}" >"$RUNNER_TEMP/$PLEASE_EXECUTION_POINT_INPUT.context"
+  ;;
 esac
 exit "$result"
 EOF

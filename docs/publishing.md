@@ -56,6 +56,24 @@ Delivery failures produce a warning and a Job Summary entry, even with
 fail a step whose run succeeded. A nonzero governance exit code takes
 precedence, and publishing preserves the saved verdict.
 
+## Reporting the context of a run
+
+Set `context` when one workflow runs the same governance several times, for
+example in a matrix, so the delivered attestation says which run it describes:
+
+```yaml
+      - uses: please-behave/action@<action-tag>
+        with:
+          version: v2.5.0
+          gateway-url: ${{ secrets.PLEASE_GATEWAY_URL }}
+          context: ${{ matrix.os }}
+```
+
+The Action exports the value as `PLEASE_CONTEXT` for the run, the summary and
+`please publish`; the CLI validates it. An empty or omitted `context` leaves
+`PLEASE_CONTEXT` unset and the attestation unchanged. Use a CLI release that
+supports `PLEASE_CONTEXT` and an Action release with the `context` input.
+
 ## Registering rules and Rule Sets
 
 Set `register: 'true'` in a workflow that runs in the repository that owns the

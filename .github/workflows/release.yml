@@ -75,6 +75,7 @@ jobs:
         with:
           version: v${{ fromJSON(steps.tools.outputs.versions)['github:please-behave/cli'][0].version }}
           execution-point: summary-first
+          context: e2e
       - name: Invoke Action expecting governance failure
         id: failing
         # Preserve the raw failure for assertions without failing the job.

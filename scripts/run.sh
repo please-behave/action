@@ -20,6 +20,11 @@ if [ "${PLEASE_CHECKS_ONLY-false}" = false ] && [ -z "${PLEASE_CHANGE_BASE:-}" ]
   *) ;;
   esac
 fi
+# An empty input must leave PLEASE_CONTEXT unset, which the CLI treats as absent.
+if [ -n "${PLEASE_CONTEXT_INPUT:-}" ]; then
+  PLEASE_CONTEXT="$PLEASE_CONTEXT_INPUT"
+  export PLEASE_CONTEXT
+fi
 if [ "${PLEASE_SUMMARY:?}" = false ] && [ -z "${PLEASE_GATEWAY_URL_INPUT:-}" ] && [ "${PLEASE_REGISTER-false}" != true ]; then
   exec please "$@"
 fi

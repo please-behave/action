@@ -65,6 +65,11 @@ inputs:
   deployment-commit:
     description: Full Git object ID of the deployed commit; exactly one of deployment-version and deployment-commit is required
     required: false
+  context:
+    description: >-
+      Context of this run, such as a matrix entry, carried by the delivered attestation as PLEASE_CONTEXT.
+      Requires gateway-url and a CLI release that supports it. The CLI validates the value.
+    required: false
 runs:
   using: composite
   steps:
@@ -93,6 +98,7 @@ runs:
         PLEASE_SUMMARY: ${{ inputs.summary }}
         PLEASE_CHECKS_ONLY: ${{ inputs.checks-only }}
         PLEASE_GATEWAY_URL_INPUT: ${{ inputs.gateway-url }}
+        PLEASE_CONTEXT_INPUT: ${{ inputs.context }}
         PLEASE_PUBLISH_REQUIRED: ${{ inputs.publish-required }}
         PLEASE_REGISTER: ${{ inputs.register }}
         ACTION_DIRECTORY: ${{ github.action_path }}
