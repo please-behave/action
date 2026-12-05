@@ -1,13 +1,10 @@
 # Publishing from GitHub Actions
 
-Use an Action ref that supports `gateway-url` and Please Behave CLI `v0.22.0`
-or later for GitHub OIDC. In the project's `.please/config.toml`, select
-GitHub OIDC authentication for publishing and registration.
-
-```toml
-[publish]
-auth = "github-oidc"
-```
+Publishing, registration and release or deployment recording use GitHub OIDC
+exclusively and require Please Behave CLI `v2.2.0` or later. When upgrading,
+remove `auth` and `key_env` from `[publish]` in `.please/config.toml`. The
+Action treats a CLI rejection of these fields as a configuration error and
+fails the step even when `publish-required` is false.
 
 Set the GitHub Actions secret `PLEASE_GATEWAY_URL` to the gateway origin. The
 origin must be an HTTP or HTTPS URL with no credentials, query, fragment or path
@@ -17,10 +14,10 @@ slash, for example `https://gateway.example.org`. The gateway must allow the
 workflow repository and configure that exact audience.
 
 Grant the delivery job `id-token: write` so GitHub provides the token request
-environment variables. The Action passes them through to the CLI. No API key
-secret is needed. The checkout's network Git remote named `origin` supplies
-the repository identity unless the project sets `publish.repository`. With
-OIDC, the identity must match the repository running the workflow.
+environment variables. The Action passes them through to the CLI. The checkout's
+network Git remote named `origin` supplies the repository identity unless the
+project sets `publish.repository`. The identity must match the repository
+running the workflow.
 
 ```yaml
 name: Verify and publish
@@ -40,7 +37,7 @@ jobs:
           persist-credentials: false
       - uses: please-behave/action@<action-tag>
         with:
-          version: v0.22.0
+          version: v2.2.0
           checks-only: 'true'
           gateway-url: ${{ secrets.PLEASE_GATEWAY_URL }}
 ```
@@ -62,10 +59,8 @@ precedence, and publishing preserves the saved verdict.
 ## Registering rules and Rule Sets
 
 Set `register: 'true'` in a workflow that runs in the repository that owns the
-rules and Rule Sets. Use the same gateway origin and OIDC configuration as for
-publishing and an Action release with the `register` input. Rule Set
-registration requires CLI `v0.23.0` or later. With GitHub OIDC, CLI
-`v0.22.0` and `v0.22.1` register rule versions only.
+rules and Rule Sets. Use the same gateway origin and OIDC permissions as for
+publishing and an Action release with the `register` input.
 
 ```yaml
 name: Verify and register rules and Rule Sets
@@ -85,7 +80,7 @@ jobs:
           persist-credentials: false
       - uses: please-behave/action@<action-tag>
         with:
-          version: v0.23.0
+          version: v2.2.0
           checks-only: 'true'
           gateway-url: ${{ secrets.PLEASE_GATEWAY_URL }}
           register: 'true'
@@ -103,24 +98,22 @@ when `summary: 'false'`. If you changed a rule or Rule Set and get a conflict,
 raise the version of the conflicting definition before retrying. Any registration
 failure fails the step, and attestation delivery follows its own policy.
 
-With CLI `v0.25.0` or later, `register: 'true'` also registers the deployment
-targets configured in the repository, after the Rule Sets. Register targets
-before recording deployments to them.
+The CLI also registers the deployment targets configured in the repository
+after the Rule Sets. Register targets before recording deployments to them.
 
 ## Recording a release
 
 Set `release-version` to report a release to the gateway, for example from a
 release workflow. Use the same gateway origin and authentication as for
-publishing and an Action release with the `release-version` input. The input
-requires CLI `v0.24.0` or later. The step runs `please record release` without
-a governance run, so `run: 'false'` is enough. The version is an opaque string
-and need not be a Git tag. The commit defaults to `HEAD`; set `release-commit`
-to a full Git object ID to record another commit.
+publishing and an Action release with the `release-version` input. The step
+runs `please record release` even with `run: 'false'`. The version is an opaque
+string and need not be a Git tag. The commit defaults to `HEAD`; set
+`release-commit` to a full Git object ID to record another commit.
 
 ```yaml
       - uses: please-behave/action@<action-tag>
         with:
-          version: v0.24.0
+          version: v2.2.0
           run: 'false'
           gateway-url: ${{ secrets.PLEASE_GATEWAY_URL }}
           release-version: ${{ github.ref_name }}
@@ -137,10 +130,9 @@ fail the step.
 
 Set `deployment-target` to report that software was deployed, for example from
 a deployment workflow. Use the same gateway origin and authentication as for
-publishing and an Action release with the deployment inputs. The inputs require
-CLI `v0.25.0` or later. The step runs `please record deployment` without a
-governance run, so `run: 'false'` is enough. The target must be registered for
-the authenticated sender. `deployment-repository` identifies the deployed
+publishing and an Action release with the deployment inputs. The step runs
+`please record deployment` even with `run: 'false'`. The target must be
+registered for the authenticated sender. `deployment-repository` identifies the deployed
 software, not the workflow repository, and has no default. Set exactly one of
 `deployment-version` and `deployment-commit`; the commit must be a full Git
 object ID. The Action derives neither the target nor the version.
@@ -148,7 +140,7 @@ object ID. The Action derives neither the target nor the version.
 ```yaml
       - uses: please-behave/action@<action-tag>
         with:
-          version: v0.25.0
+          version: v2.2.0
           run: 'false'
           gateway-url: ${{ secrets.PLEASE_GATEWAY_URL }}
           deployment-target: production
@@ -162,25 +154,3 @@ unchanged or went to an unknown target, even with `summary: 'false'`. Any other
 failure, including an unknown target, produces a warning and a Job Summary
 entry. Set `publish-required: 'true'` to make it fail the step. Missing or
 ambiguous inputs fail the step.
-
-## Using an API key
-
-API key authentication is the CLI default. Use CLI `v0.20.0` or later for
-publishing, `v0.21.0` or later for rule registration, and `v0.23.0` or later
-for Rule Set registration. Configure the name of the environment variable that
-holds the key in `.please/config.toml`. If you previously configured OIDC,
-remove `auth = "github-oidc"` from `[publish]`.
-
-```toml
-[publish]
-key_env = "PLEASE_GATEWAY_KEY"
-```
-
-Store the gateway API key in the GitHub Actions secret `PLEASE_GATEWAY_KEY`.
-Keep `contents: read`, omit `id-token: write`, and add the following environment
-mapping to the Action step. Supply `gateway-url` as shown in the workflows above.
-
-```yaml
-env:
-  PLEASE_GATEWAY_KEY: ${{ secrets.PLEASE_GATEWAY_KEY }}
-```

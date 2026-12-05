@@ -4,7 +4,7 @@ import os
 import subprocess
 from collections.abc import Callable
 
-from summary import append_summary, command_data, warning
+from summary import OBSOLETE_PUBLISH_CONFIG, append_summary, command_data, obsolete_publish_config, warning
 
 
 def run(command: list[str], outcomes: dict[str, str], failures: dict[str, tuple[str, str]]) -> tuple[str | None, str | None]:
@@ -14,6 +14,8 @@ def run(command: list[str], outcomes: dict[str, str], failures: dict[str, tuple[
         result = subprocess.run(command, capture_output=True, encoding="utf-8", errors="replace", check=False)
     except (OSError, ValueError):
         return None, f"Unable to start {' '.join(command[:3])}."
+    if obsolete_publish_config(result):
+        return None, OBSOLETE_PUBLISH_CONFIG
     outcome = next((outcomes[line] for line in result.stdout.splitlines() if line in outcomes), None)
     if result.returncode == 0 and outcome:
         return outcome, None
@@ -36,9 +38,11 @@ def report(fact: str, heading: str, record: Callable[[str], tuple[str | None, st
         outcome, failure = record(gateway_url)
         line = f"{fact.capitalize()} recording: **{outcome or 'Failed'}.**" + (f" {failure}" if failure else "")
         if failure:
-            print(f"::warning::Please Behave {fact} recording failed. {command_data(failure)}", flush=True)
+            level = "error" if failure == OBSOLETE_PUBLISH_CONFIG else "warning"
+            print(f"::{level}::Please Behave {fact} recording failed. {command_data(failure)}", flush=True)
     try:
         append_summary([heading, line + "\n\n"])
     except (OSError, ValueError, KeyError) as error:
         warning(f"could not append GITHUB_STEP_SUMMARY: {error}")
-    return 1 if failure and os.environ.get("PLEASE_PUBLISH_REQUIRED") == "true" else 0
+    required = failure == OBSOLETE_PUBLISH_CONFIG or os.environ.get("PLEASE_PUBLISH_REQUIRED") == "true"
+    return 1 if failure and required else 0

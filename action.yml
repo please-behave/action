@@ -29,7 +29,9 @@ inputs:
     required: false
     default: 'true'
   gateway-url:
-    description: Gateway origin supplied as a GitHub Actions secret for attestation delivery
+    description: >-
+      Gateway origin supplied as a GitHub Actions secret for attestation delivery.
+      Gateway operations require GitHub OIDC (id-token: write) and CLI v2.2.0 or later.
     required: false
   publish-required:
     description: Fail an otherwise successful step when attestation delivery fails (true or false)
@@ -37,14 +39,14 @@ inputs:
     default: 'false'
   register:
     description: >-
-      Register committed rule versions and Rule Sets after a successful run (true or false).
-      Rule Set registration requires CLI v0.23.0 or later and a version for each set.
+      Register committed rule versions, Rule Sets and deployment targets after a successful run (true or false).
+      Requires gateway-url and a version for each Rule Set.
     required: false
     default: 'false'
   release-version:
     description: >-
       Record a release with this version after the optional run, independent of run.
-      Requires gateway-url and CLI v0.24.0 or later.
+      Requires gateway-url.
     required: false
   release-commit:
     description: Full Git object ID of the released commit, defaulting to HEAD; requires release-version
@@ -52,8 +54,7 @@ inputs:
   deployment-target:
     description: >-
       Record a deployment to this registered target after the optional run, independent of run.
-      Requires gateway-url, deployment-repository, one of deployment-version and deployment-commit,
-      and CLI v0.25.0 or later.
+      Requires gateway-url, deployment-repository and exactly one of deployment-version and deployment-commit.
     required: false
   deployment-repository:
     description: Normalized identity or network Git URL of the deployed repository; requires deployment-target

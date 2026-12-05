@@ -16,6 +16,9 @@ REPORT_NAME = re.compile(r"([1-9][0-9]*)\.json")
 MAX_FIELD_CHARACTERS = 512
 MAX_FINDINGS = 20
 REPORTS = Path(".please/reports")
+OBSOLETE_PUBLISH_CONFIG = (
+    "Remove auth and key_env from [publish] in .please/config.toml. Grant the GitHub Actions job id-token: write for GitHub OIDC."
+)
 
 
 type Json = dict[str, object]
@@ -259,16 +262,27 @@ def run_summary(slot: Path | None, diagnostic: object, point: str, code: int, el
         return [f"\n## Please Behave — {escape(point)}\n\n", f"CLI exit code: **{code}**. Summary unavailable: {escape(error)}.\n"]
 
 
+def obsolete_publish_config(result: subprocess.CompletedProcess[str]) -> bool:
+    return result.returncode != 0 and "in [publish]; remove auth and key_env." in result.stderr
+
+
 def publish(gateway_url: str, slot: Path | None) -> str | None:
     if slot is None:
         return "The current invocation did not save an identifiable report."
     try:
         # CLI or transport diagnostics may contain the secret origin.
         result = subprocess.run(
-            ["please", "publish", "--gateway-url", gateway_url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False
+            ["please", "publish", "--gateway-url", gateway_url],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
         )
     except (OSError, ValueError):
         return "Unable to start please publish."
+    if obsolete_publish_config(result):
+        return OBSOLETE_PUBLISH_CONFIG
     if result.returncode != 0:
         return f"please publish exited unsuccessfully (exit status {result.returncode})."
     return None
@@ -281,14 +295,15 @@ def register(gateway_url: str) -> tuple[list[str], str | None]:
     try:
         result = subprocess.run(
             ["please", "register", "--gateway-url", gateway_url],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
+            capture_output=True,
             encoding="utf-8",
             errors="replace",
             check=False,
         )
     except (OSError, ValueError):
         return lines, "Unable to start please register."
+    if obsolete_publish_config(result):
+        return lines, OBSOLETE_PUBLISH_CONFIG
     # The CLI emits outcomes on stdout and diagnostics on stderr. Only render
     # outcome lines as inert Markdown, since they contain local rule paths.
     lines.extend(
@@ -361,7 +376,8 @@ def main() -> int:
 
     delivery_error = publish(gateway_url, slot) if gateway_url else None
     if delivery_error:
-        print(f"::warning::Please Behave attestation delivery failed. {delivery_error}", flush=True)
+        level = "error" if delivery_error == OBSOLETE_PUBLISH_CONFIG else "warning"
+        print(f"::{level}::Please Behave attestation delivery failed. {delivery_error}", flush=True)
 
     lines = registration_lines
     if summarize:
@@ -371,7 +387,8 @@ def main() -> int:
     elif gateway_url and summarize:
         lines.insert(0, "\nAttestation delivery: **Accepted.**\n\n")
     write_summary(lines)
-    if code == 0 and (registration_error or (delivery_error and os.environ.get("PLEASE_PUBLISH_REQUIRED") == "true")):
+    delivery_required = delivery_error == OBSOLETE_PUBLISH_CONFIG or os.environ.get("PLEASE_PUBLISH_REQUIRED") == "true"
+    if code == 0 and (registration_error or (delivery_error and delivery_required)):
         return 1
     return code
 

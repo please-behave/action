@@ -13,8 +13,9 @@ GitHub review context and per-invocation Job Summaries.
 
 Replace the Action ref and CLI version in the examples with the releases you adopt.
 macOS and `checks-only` support require Action `v1.2.0` or later.
-Use CLI `v0.1.0` or a compatible later stable release. The Action ref and CLI
-version are independent.
+For checks without gateway delivery, use CLI `v0.1.0` or a compatible later
+stable release. Gateway operations require CLI `v2.2.0` or later. The Action ref
+and CLI version are independent.
 
 ```yaml
 permissions:
@@ -47,12 +48,12 @@ and credentials required by its rules before running the Action.
 | `checks-only` | No | `'false'` | `'true'` adds `--checks-only`, omitting reviews while retaining Job Summaries. Only exact true/false values are accepted. |
 | `run` | No | `'true'` | `'true'` executes after preparation; `'false'` skips execution. Other values fail. |
 | `summary` | No | `'true'` | `'true'` appends a run summary; `'false'` skips it. Registration outcomes and delivery failures still appear in the Job Summary. |
-| `gateway-url` | No | None | Gateway origin supplied as a GitHub Actions secret. Enables attestation delivery after the run with CLI `v0.20.0` or later. |
+| `gateway-url` | No | None | Gateway origin supplied as a GitHub Actions secret. Enables attestation delivery after the run. Gateway operations require GitHub OIDC and CLI `v2.2.0` or later. |
 | `publish-required` | No | `'false'` | `'true'` makes a delivery failure fail an otherwise successful Action step. |
-| `register` | No | `'false'` | `'true'` invokes `please register` after a successful run. Requires `gateway-url` and CLI `v0.21.0` or later for rule registration. Rule Set registration requires CLI `v0.23.0` or later. Any registration failure fails the step. With CLI `v0.25.0` or later it also registers the configured deployment targets. |
-| `release-version` | No | None | Records a release with this version after the optional run, also with `run: 'false'`, by invoking `please record release`. Requires CLI `v0.24.0` or later. Without `gateway-url` the step does nothing and says so. A failure fails the step only with `publish-required: 'true'`. |
+| `register` | No | `'false'` | `'true'` invokes `please register` after a successful run to register rules, Rule Sets and deployment targets. Requires `gateway-url`. Any registration failure fails the step. |
+| `release-version` | No | None | Records a release with this version after the optional run, also with `run: 'false'`, by invoking `please record release`. Without `gateway-url` the step does nothing and says so. |
 | `release-commit` | No | None | Full Git object ID of the released commit, defaulting to `HEAD`. Requires `release-version`. |
-| `deployment-target` | No | None | Records a deployment to this registered target after the optional run, also with `run: 'false'`, by invoking `please record deployment`. Requires `deployment-repository`, exactly one of `deployment-version` and `deployment-commit`, and CLI `v0.25.0` or later. Without `gateway-url` the step does nothing and says so. A failure fails the step only with `publish-required: 'true'`. |
+| `deployment-target` | No | None | Records a deployment to this registered target after the optional run, also with `run: 'false'`, by invoking `please record deployment`. Requires `deployment-repository` and exactly one of `deployment-version` and `deployment-commit`. Without `gateway-url` the step does nothing and says so. |
 | `deployment-repository` | No | None | Normalized identity or network Git URL of the deployed repository. It has no default. |
 | `deployment-version` | No | None | Deployed version. Exactly one of this and `deployment-commit` is required. |
 | `deployment-commit` | No | None | Full Git object ID of the deployed commit. Exactly one of this and `deployment-version` is required. |
@@ -94,17 +95,16 @@ should omit reviews. Each execution still produces its own summary by default.
 Prepare any required services before invoking the Action. For example, headless
 GUI checks can start Xvfb in a preceding step and set `DISPLAY` on the Action step; the Action continues to own CLI execution and summary generation.
 
-To publish attestations or register rule versions with GitHub OIDC, use CLI
-`v0.22.0` or later, grant the workflow `id-token: write` alongside
-`contents: read`, and set `publish.auth = "github-oidc"` in
-`.please/config.toml`. The CLI uses the gateway origin as the token audience.
-OIDC requires no API key secret.
+Publishing attestations, registering rules, Rule Sets and deployment targets,
+and recording releases or deployments use GitHub OIDC exclusively. Grant the
+job `id-token: write` alongside `contents: read`. Remove obsolete `auth` and
+`key_env` entries from `[publish]` in `.please/config.toml`; the CLI rejects
+them and the Action fails the step.
 
 See the [publishing workflow](docs/publishing.md), the
 [registration workflow](docs/publishing.md#registering-rules-and-rule-sets),
 the [release recording workflow](docs/publishing.md#recording-a-release),
-the [deployment recording workflow](docs/publishing.md#recording-a-deployment), and
-the [API key setup](docs/publishing.md#using-an-api-key).
+and the [deployment recording workflow](docs/publishing.md#recording-a-deployment).
 
 ### Tools managed by mise
 

@@ -33,6 +33,9 @@ printf "%s\\n" "$@" > "$INVOCATION"
 printf "%s\\n" "${STDOUT:-}"
 printf "diagnostic for %s\\n" "$3" >&2
 if [ -n "${CONFLICT:-}" ]; then echo "Release version conflicts with a recorded commit." >&2; fi
+if [ -n "${OBSOLETE_CONFIG:-}" ]; then
+  echo 'unknown field `key_env` in [publish]; remove auth and key_env.' >&2
+fi
 exit "${RESULT:-0}"
 """
         )
@@ -99,6 +102,15 @@ exit "${RESULT:-0}"
         result = self.run_script(STDOUT="something else", PLEASE_PUBLISH_REQUIRED="true")
         self.assertEqual(result.returncode, 1)
         self.assertIn("**Failed.**", self.summary())
+
+    def test_obsolete_publish_config_fails_even_when_publishing_is_optional(self) -> None:
+        result = self.run_script(RESULT="2", OBSOLETE_CONFIG="1", PLEASE_PUBLISH_REQUIRED="false")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("::error::Please Behave release recording failed.", result.stdout)
+        for output in (result.stdout, self.summary()):
+            self.assertIn("Remove auth and key_env from [publish]", output)
+            self.assertNotIn("diagnostic", output)
+        self.assertEqual(result.stderr, "")
 
     def test_missing_gateway_url_skips_and_says_so(self) -> None:
         result = self.run_script(PLEASE_GATEWAY_URL_INPUT="", PLEASE_PUBLISH_REQUIRED="true")

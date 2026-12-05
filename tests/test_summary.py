@@ -82,16 +82,17 @@ class SummaryTests(unittest.TestCase):
 printf "%s\\n" "$@" >> "$INVOCATIONS"
 if [ "${PLEASE_GATEWAY_URL_INPUT+x}" = x ]; then exit 98; fi
 if [ "$1" = register ] || [ "$1" = publish ]; then
-  if [ "${PLEASE_GATEWAY_KEY+x}" = x ]; then
-    test "$PLEASE_GATEWAY_KEY" = synthetic-key || exit 99
-  else
-    test "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" = https://oidc.example.org/token || exit 99
-    test "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" = synthetic-request-token || exit 99
+  test "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" = https://oidc.example.org/token || exit 99
+  test "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" = synthetic-request-token || exit 99
+  if [ "$1" = "${REJECT_PUBLISH_CONFIG:-}" ]; then
+    printf 'unknown field `%s` in [publish]; remove auth and key_env.\\n' "$OBSOLETE_FIELD" >&2
+    printf 'Private diagnostic for %s\\n' "$3" >&2
+    exit 2
   fi
 fi
 if [ "$1" = register ]; then
   printf "%s\\n" "${REGISTER_OUTCOMES:-}"
-  printf "Registration diagnostic for %s with %s\\n" "$3" "$PLEASE_GATEWAY_KEY" >&2
+  printf "Registration diagnostic for %s with %s\\n" "$3" "$ACTIONS_ID_TOKEN_REQUEST_TOKEN" >&2
   exit "${REGISTER_RESULT:-0}"
 fi
 if [ "$1" = publish ]; then
@@ -112,10 +113,15 @@ exit "${RESULT:-0}"
             ACTION_DIRECTORY=str(ROOT),
             PLEASE_SUMMARY="true",
             PLEASE_EXECUTION_POINT_INPUT="check",
-            PLEASE_GATEWAY_KEY="synthetic-key",
             GITHUB_STEP_SUMMARY=str(self.output),
             FIXTURE=str(self.fixture),
             INVOCATIONS=str(self.root / "invocations"),
+        )
+        self.env.update(
+            {
+                "ACTIONS_ID_TOKEN_REQUEST_URL": "https://oidc.example.org/token",
+                "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "synthetic-request-token",
+            }
         )
         _ = self.env.pop("PLEASE_GATEWAY_URL_INPUT", None)
         _ = self.env.pop("PLEASE_PUBLISH_REQUIRED", None)
@@ -329,24 +335,27 @@ exit "${RESULT:-0}"
         self.assertEqual(result.stdout.splitlines(), [f"::add-mask::{url}"])
         self.assertEqual(result.stderr, "")
 
-    def test_delivery_inherits_github_oidc_request_environment_without_api_key(self) -> None:
+    def test_obsolete_publish_config_fails_with_migration_guidance(self) -> None:
         self.save()
-        _ = self.env.pop("PLEASE_GATEWAY_KEY")
-        oidc_request = {
-            "ACTIONS_ID_TOKEN_REQUEST_URL": "https://oidc.example.org/token",
-            "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "synthetic-request-token",
-        }
-        result = self.run_action(
-            PLEASE_GATEWAY_URL_INPUT="https://gateway.example.org",
-            PLEASE_REGISTER="true",
-            PLEASE_PUBLISH_REQUIRED="true",
-            **oidc_request,
-            REGISTER_OUTCOMES="created lint",
-        )
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        text = self.output.read_text()
-        self.assertIn("created lint", text)
-        self.assertIn("Attestation delivery: **Accepted.**", text)
+        url = "https://gateway.example.org"
+        for command, field in (("publish", "auth"), ("register", "key_env")):
+            with self.subTest(command=command):
+                self.output.unlink(missing_ok=True)
+                result = self.run_action(
+                    PLEASE_GATEWAY_URL_INPUT=url,
+                    PLEASE_REGISTER="true",
+                    PLEASE_PUBLISH_REQUIRED="false",
+                    PLEASE_SUMMARY="false",
+                    REJECT_PUBLISH_CONFIG=command,
+                    OBSOLETE_FIELD=field,
+                )
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("::error::", result.stdout)
+                for output in (result.stdout, self.output.read_text()):
+                    self.assertIn("Remove auth and key_env from [publish]", output)
+                    self.assertIn("id-token: write", output)
+                    self.assertNotIn("Private diagnostic", output)
+                self.assertEqual(result.stderr, "")
 
     def test_registration_conflict_and_transport_failure_fail_the_step_with_safe_output(self) -> None:
         self.save()
@@ -370,7 +379,7 @@ exit "${RESULT:-0}"
                 self.assertIn("Attestation delivery: **Accepted.**", text)
                 for output in (error, text, result.stderr):
                     self.assertNotIn(url, output)
-                    self.assertNotIn("synthetic-key", output)
+                    self.assertNotIn("synthetic-request-token", output)
 
     def test_failed_run_skips_registration_and_keeps_publishing(self) -> None:
         self.save()
