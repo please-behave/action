@@ -36,6 +36,3 @@ run = [
   "git ls-files -z --cached --others --exclude-standard '*.sh' | xargs -0 -r sh -c 'for f; do [ ! -e \"$f\" ] || printf \"%s\\0\" \"$f\"; done' _ | xargs -0 -r shellcheck --rcfile=.shellcheckrc --",
 ]
 
-[tasks.verify]
-description = "Run the deterministic Please Behave checks and stop at the first blocker"
-run = "please run --at pre-push --checks-only --fail-fast"
