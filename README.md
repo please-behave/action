@@ -4,7 +4,7 @@
 
 [![tests](https://christianpflugradt.github.io/badges-and-stuff/please-behave-action/tests.svg)](https://christianpflugradt.github.io/badges-and-stuff/) [![coverage](https://christianpflugradt.github.io/badges-and-stuff/please-behave-action/coverage.svg)](https://christianpflugradt.github.io/badges-and-stuff/) [![LOC](https://christianpflugradt.github.io/badges-and-stuff/please-behave-action/loc.svg)](https://christianpflugradt.github.io/badges-and-stuff/)
 
-A lightweight composite GitHub Action that installs and invokes the
+A composite GitHub Action that installs and invokes the
 [Please Behave CLI](https://github.com/please-behave/cli). The CLI evaluates
 repository rules; this Action provides installation, optional synchronization,
 GitHub review context and per-invocation Job Summaries.
@@ -301,5 +301,4 @@ CI does not validate commit history or PR titles. See
 [PolyForm Noncommercial License 1.0.0](LICENSE)
 (`PolyForm-Noncommercial-1.0.0`).
 
-Public availability does not imply unrestricted commercial use. Use is governed
-by the permissions and conditions in the license.
+Use is governed by the permissions and conditions in the license.
