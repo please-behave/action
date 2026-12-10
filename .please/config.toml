@@ -9,7 +9,7 @@ custom = ["release"]
 [[imports]]
 git = "https://github.com/christianpflugradt/repository-catalog.git"
 path = "rulesets/repository-conventions"
-ref = "e979bafbca6a9fde84987f3c4498a01bbeedc312"
+ref = "bf121b11f335debf22624c6f0d376aaad51d715d"
 
 [imports.rule_parameters.agents-size]
 max_tokens = "1500"
@@ -46,7 +46,7 @@ ref = "a3f306e723bfddc0cb3b9e16cf97142c7f9d7a7e"
 [[imports]]
 git = "https://github.com/christianpflugradt/repository-catalog.git"
 path = "rulesets/shell"
-ref = "5c5e84282b0338931d6308dd0870c00a84e88100"
+ref = "bf121b11f335debf22624c6f0d376aaad51d715d"
 
 [[adapter_imports]]
 id = "gemini-flash-lite"
