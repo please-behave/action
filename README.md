@@ -1,6 +1,6 @@
 # Please Behave Action
 
-[![build](https://github.com/please-behave/action/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/please-behave/action/actions/workflows/ci.yml) [![release](https://img.shields.io/github/v/release/please-behave/action?display_name=tag&sort=semver)](https://github.com/please-behave/action/releases) [![license](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-3949ab.svg)](LICENSE)
+[![build](https://github.com/please-behave/action/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/please-behave/action/actions/workflows/ci.yml) [![audit](https://github.com/please-behave/action/actions/workflows/dependency-audit.yml/badge.svg?branch=main)](https://github.com/please-behave/action/actions/workflows/dependency-audit.yml) [![release](https://img.shields.io/github/v/release/please-behave/action?display_name=tag&sort=semver)](https://github.com/please-behave/action/releases) [![license](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-3949ab.svg)](LICENSE)
 
 [![tests](https://christianpflugradt.github.io/badges-and-stuff/please-behave-action/tests.svg)](https://christianpflugradt.github.io/badges-and-stuff/) [![coverage](https://christianpflugradt.github.io/badges-and-stuff/please-behave-action/coverage.svg)](https://christianpflugradt.github.io/badges-and-stuff/) [![LOC](https://christianpflugradt.github.io/badges-and-stuff/please-behave-action/loc.svg)](https://christianpflugradt.github.io/badges-and-stuff/)
 
