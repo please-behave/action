@@ -3,31 +3,18 @@
 Follow the existing composite Action architecture and keep changes focused.
 Run `mise trust` and `mise install` to prepare the exact Node, Python, ShellCheck,
 actionlint and Gitleaks versions in `mise.toml`. Bash and Git remain host prerequisites.
-Install the released Please Behave version pinned in `mise.toml`; never
-use a candidate CLI build as the governor. Prepare Node dependencies with
+Prepare Node dependencies with
 `mise setup`, then install managed Git hooks and synchronize the
 pinned external rulesets with `mise exec -- please sync --yes`.
 Setup needs network access; pre-commit and pre-push use prepared dependencies offline.
-Use `mise exec -- please run --at pre-commit` or `mise exec -- please run --at pre-push`
-for manual checks. Run Git as `mise exec -- git commit` and `mise exec -- git push`
+Run Git as `mise exec -- git commit` and `mise exec -- git push`
 so managed hooks inherit the configured tools without shell activation.
 Plain commands require mise shell activation or equivalent PATH setup;
 `mise install` alone does not activate tools. Keep the separately installed
 published governor on PATH and supply credentials externally.
 
-Please Behave owns the repository's quality gates:
-
-| Execution point | Checks |
-| --- | --- |
-| `pre-commit` | Repository metadata/documentation contracts, the imported `python-format` and `shell-format` and AGENTS.md size checks |
-| `commit-msg` | Imported Conventional Commits Check and advisory header wording Review |
-| `pre-push` | Offline Python tests, the repository contract, imported security, license, workflow and shell checks |
-| `check` | The same quality gates as `pre-push` plus the formatting checks, the AGENTS.md size check and the conditional AGENTS.md review, on the CI checkout |
-| `release` | Public stable CLI dependency and all four native assets |
-
-Commit and push to run validation through the installed hooks.
-Coding agents use the Git hooks for validation. Inspect failures with
-`please status --details`, fix the cause and retry the Git operation.
+Please Behave owns the repository's quality gates;
+`mise exec -- please run --at <point> --plan` lists the checks of each execution point.
 Keep new repository checks in `.please/` and reuse the configured external rules.
 
 The imported `rulesets/multi-point/repository-conventions` ruleset is the authoritative message validator.
@@ -42,9 +29,6 @@ Export GEMINI_API_KEY in the shell running Git. Review FAIL and ERROR, including
 missing credentials, remain visible without blocking commits. The adapter allows
 three attempts with 1/3-second waits, 20 seconds per request and a 70-second
 provider deadline.
-Commit-message validation runs only in the managed local `commit-msg` hook;
-CI checks neither history nor PR titles. This repository uses direct maintainer
-pushes to `main`, with dependency PRs from Renovate.
 
 The Statistics workflow runs on pushes to main and sends the README badge values
 to the central badges-and-stuff repository. Its `collect` job runs the tests in
@@ -114,4 +98,4 @@ The exact published governor version is the `github:please-behave/cli` tool entr
 in `mise.toml`. `mise install` installs the released executable through the GitHub
 backend with checksum and available artifact-attestation verification. Run
 `mise exec -- please --version` to inspect it. CI installs tools through mise; the published Action reuses
-the governor with `install: 'false'` and `sync: 'true'`. Candidate binaries never become the governor.
+the governor with `install: 'false'` and `sync: 'true'`.

@@ -291,8 +291,7 @@ mise Action's outputs; it does not parse configuration in the workflow.
 Release for remote main using an authenticated host `gh` CLI and returns.
 `mise release --follow` also watches the dispatched run and fails if it fails.
 
-Commit messages are checked only by the managed local Git hook;
-CI does not validate commit history or PR titles. See
+See
 [Contributing](CONTRIBUTING.md) for preparation and execution points.
 
 ## License
