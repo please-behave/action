@@ -1,5 +1,5 @@
 id = "python-tests"
-version = "1.1"
+version = "1.2"
 name = "Python tests"
 description = "Python tests for Action scripts, workflow scripts and local rules pass"
 run_at = ["pre-push", "check"]
@@ -7,3 +7,19 @@ run_at = ["pre-push", "check"]
 [check]
 command = "python3 -B @rule/run.py"
 timeout_seconds = 300
+
+[check.trigger]
+changed_files = [
+  "tests/**",
+  "scripts/**",
+  "action.yml",
+  ".github/**",
+  "docs/**",
+  "README.md",
+  "CONTRIBUTING.md",
+  "LICENSE",
+  "package.json",
+  "package-lock.json",
+  "mise.toml",
+  ".please/checks/**",
+]
