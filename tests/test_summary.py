@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 class SummaryModule(Protocol):
     SUMMARY_BYTES: int
 
-    def render(self, report: object, point: str, code: int, elapsed: float) -> list[str]: ...
+    def report_feedback(self, report: object, point: str, code: int, elapsed: float, *, summarize: bool) -> list[str]: ...
 
     def validate(self, report: object, point: str) -> tuple[list[Json], dict[str, Json], list[Json]]: ...
 
@@ -169,14 +169,15 @@ exit "${RESULT:-0}"
         _ = self.fixture.write_text(json.dumps(self.report if report is None else report))
 
     def test_zero_and_one_schemas_render_with_the_same_validation(self) -> None:
-        with patch.object(Path, "cwd", return_value=self.root):
+        with patch.object(Path, "cwd", return_value=self.root), patch("builtins.print"):
             for report_version in (0, 1):
                 for plan_version in (0, 1):
                     report = copy.deepcopy(self.report)
                     report["schema_version"] = report_version
                     obj(report["plan"])["plan_schema_version"] = plan_version
                     with self.subTest(report=report_version, plan=plan_version):
-                        self.assertIn("CLI aggregate outcome: **ERROR**", "".join(summary.render(report, "check", 2, 0.1)))
+                        feedback = summary.report_feedback(report, "check", 2, 0.1, summarize=True)
+                        self.assertIn("CLI aggregate outcome: **ERROR**", "".join(feedback))
                         _ = objects(report["results"]).pop()
                         with self.assertRaisesRegex(ValueError, "incomplete"):
                             _ = summary.validate(report, "check")
@@ -205,7 +206,7 @@ exit "${RESULT:-0}"
         text = self.output.read_text()
         self.assertIn("**ERROR**", text)
         self.assertIn("Total CLI execution duration:", text)
-        for i, status in enumerate(("PASS", "FAIL", "ERROR", "NOT_RUN", "CANCELLED")):
+        for i, status in enumerate(("PASS", "❌ FAIL", "⚠️ ERROR", "NOT_RUN", "CANCELLED")):
             self.assertIn(f"| {i + 1}/5 | {status}", text)
             self.assertIn(f"Description {i} | {i * 123} ms", text)
         self.assertIn("FAIL (non-blocking)", text)
@@ -268,7 +269,9 @@ exit "${RESULT:-0}"
                 self.assertEqual(result.returncode, code, result.stderr)
                 self.assertEqual(invocation.read_text().splitlines(), ["run", "--at", "check", "publish", "--gateway-url", url])
                 # The runner consumes add-mask as a workflow command, not as log text.
-                self.assertEqual(result.stdout.splitlines(), [f"::add-mask::{url}"])
+                self.assertEqual(
+                    result.stdout.splitlines(), [f"::add-mask::{url}", "::error title=Same name::FAIL", "::error title=Same name::ERROR"]
+                )
                 self.assertNotIn(url, result.stderr)
                 text = self.output.read_text()
                 self.assertIn("Attestation delivery: **Accepted.**", text)
@@ -305,14 +308,14 @@ exit "${RESULT:-0}"
                     code, PLEASE_GATEWAY_URL_INPUT=url, PLEASE_PUBLISH_REQUIRED=required, PLEASE_SUMMARY=summarize, PUBLISH_RESULT="7"
                 )
                 self.assertEqual(result.returncode, expected, result.stderr)
-                mask, warning = result.stdout.splitlines()
+                mask, warning, *annotations = result.stdout.splitlines()
                 self.assertEqual(mask, "::add-mask::https://gateway.example.org/%250A%0D%0A::error::untrusted")
                 self.assertIn("::warning::Please Behave attestation delivery failed", warning)
                 text = self.output.read_text()
                 self.assertIn("Attestation delivery: **Failed.**", text)
                 self.assertIn("exit status 7", text)
                 self.assertEqual(f"CLI exit code: **{code}**" in text, summarize == "true")
-                for output in (warning, text, result.stderr):
+                for output in (warning, *annotations, text, result.stderr):
                     self.assertNotIn("gateway.example.org", output)
                     self.assertNotIn("untrusted", output)
 
@@ -350,7 +353,9 @@ exit "${RESULT:-0}"
         self.assertIn("created lint 1&#46;0 &#40;checks&#47;&#60;lint&#62;&#41;", text)
         self.assertIn("unchanged docs", text)
         self.assertNotIn("CLI aggregate outcome", text)
-        self.assertEqual(result.stdout.splitlines(), [f"::add-mask::{url}"])
+        self.assertEqual(
+            result.stdout.splitlines(), [f"::add-mask::{url}", "::error title=Same name::FAIL", "::error title=Same name::ERROR"]
+        )
         self.assertEqual(result.stderr, "")
 
     def test_obsolete_publish_config_fails_with_migration_guidance(self) -> None:
@@ -388,14 +393,14 @@ exit "${RESULT:-0}"
                     REGISTER_RESULT="2",
                 )
                 self.assertEqual(result.returncode, 1)
-                mask, error = result.stdout.splitlines()
+                mask, error, *annotations = result.stdout.splitlines()
                 self.assertEqual(mask, f"::add-mask::{url}")
                 self.assertIn("::error::Please Behave rule registration failed", error)
                 text = self.output.read_text()
                 self.assertIn("please register exited unsuccessfully (exit status 2).", text)
                 self.assertEqual("content changed without a new version" in text, bool(outcomes))
                 self.assertIn("Attestation delivery: **Accepted.**", text)
-                for output in (error, text, result.stderr):
+                for output in (error, *annotations, text, result.stderr):
                     self.assertNotIn(url, output)
                     self.assertNotIn("synthetic-request-token", output)
 
@@ -422,6 +427,56 @@ exit "${RESULT:-0}"
         self.assertIn("**PASS**", self.output.read_text())
         self.assertIn("FAIL (non-blocking)", self.output.read_text())
 
+    def test_failed_checks_show_output_tail_and_annotate_output_head(self) -> None:
+        self.rules()[1]["name"] = "Unit tests, backend: 100%"
+        self.rules()[2]["name"] = "Browser tests"
+        self.results()[-2].update(
+            stdout={"text": "Failed test: test_checkout\r\n::warning::literal\n" + "middle\n" * 20 + "test_checkout: </pre><img>"},
+            stderr={"text": "process exited 1", "truncated": True},
+        )
+        self.results()[-3]["reason"] = "Runner unavailable"
+        self.save()
+        for enabled in ("true", "false"):
+            with self.subTest(summary=enabled):
+                result = self.run_action(2, PLEASE_SUMMARY=enabled)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertEqual(
+                    result.stdout.splitlines(),
+                    [
+                        (
+                            "::error title=Unit tests%2C backend%3A 100%25::stdout:%0AFailed test: test_checkout"
+                            "%0A::warning::literal%0Amiddle%0Astderr:%0Aprocess exited 1"
+                        ),
+                        "::error title=Browser tests::Runner unavailable",
+                    ],
+                )
+                if enabled == "true":
+                    text = self.output.read_text()
+                    self.assertLess(text.index("2 of 5 rules failed: Unit tests"), text.index("| Plan | Status |"))
+                    self.assertEqual(text.count("<details>"), 2)
+                    self.assertLess(text.index("Description 4"), text.index("<details>"))
+                    self.assertIn("test_checkout: &lt;/pre&gt;&lt;img&gt;", text)
+                    self.assertIn("process exited 1\n… [CLI capture truncated]", text)
+                    self.assertIn("Runner unavailable", text)
+                    self.assertNotIn("Failed test: test_checkout", text)
+                    self.output.unlink()
+                else:
+                    self.assertFalse(self.output.exists())
+
+    def test_passing_check_output_does_not_add_failure_feedback(self) -> None:
+        self.plan()["scheduled"] = self.rules()[:1]
+        self.report["results"] = self.results()[-1:]
+        self.results()[0]["stdout"] = {"text": "Output from a passing check"}
+        self.report["overall"] = "PASS"
+        self.save()
+        result = self.run_action()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "")
+        text = self.output.read_text()
+        self.assertIn("| 1/1 | PASS | Same name |", text)
+        for unexpected in ("rules failed", "<details>", "Output from a passing check"):
+            self.assertNotIn(unexpected, text)
+
     def test_external_id_is_hidden_and_unnamed_rules_use_short_id(self) -> None:
         identity = "git:" + "a" * 64 + ":rulesets/multi-point/security:1:secret-scan"
         self.rules()[0].update(id=identity, name="Secret scan")
@@ -433,7 +488,7 @@ exit "${RESULT:-0}"
         self.assertEqual(self.run_action().returncode, 0)
         text = self.output.read_text()
         self.assertIn("| PASS | Secret scan | Description 0 |", text)
-        self.assertIn("| FAIL (non-blocking) | sensitive&#45;files | Description 1 |", text)
+        self.assertIn("| ❌ FAIL (non-blocking) | sensitive&#45;files | Description 1 |", text)
         self.assertNotIn("git&#58;", text)
         self.assertNotIn("technical ID", text)
 
@@ -534,9 +589,11 @@ exit "${RESULT:-0}"
         self.assertIn("No rules were scheduled", text)
         self.assertIn("Invocation exited unsuccessfully", text)
 
-    def test_disabled_summary_does_not_touch_reports_or_summary(self) -> None:
+    def test_disabled_summary_does_not_annotate_stale_reports(self) -> None:
         _ = (self.reports / "1.json").write_text("stale")
-        self.assertEqual(self.run_action(7, PLEASE_SUMMARY="false").returncode, 7)
+        result = self.run_action(7, PLEASE_SUMMARY="false")
+        self.assertEqual(result.returncode, 7)
+        self.assertEqual(result.stdout, "")
         self.assertEqual([entry.name for entry in self.reports.iterdir()], ["1.json"])
         self.assertFalse(self.output.exists())
 
@@ -558,7 +615,7 @@ exit "${RESULT:-0}"
 
     def test_rendering_failure_is_diagnostic_and_original_exit_is_retained(self) -> None:
         self.save()
-        with patch.dict(os.environ, self.env), patch.object(module, "render", side_effect=ValueError("render failed")):
+        with patch.dict(os.environ, self.env), patch.object(module, "report_feedback", side_effect=ValueError("render failed")):
             previous = Path.cwd()
             try:
                 os.chdir(self.root)

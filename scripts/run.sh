@@ -1,10 +1,9 @@
 #!/bin/sh
 set +x
 set -eu
-set -- run --at "${PLEASE_EXECUTION_POINT_INPUT:?}"
+: "${PLEASE_EXECUTION_POINT_INPUT:?}"
 case "${PLEASE_CHECKS_ONLY-false}" in
-true) set -- "$@" --checks-only ;;
-false) ;;
+true | false) ;;
 *)
   echo "::error::checks-only must be true or false." >&2
   exit 1
@@ -25,7 +24,5 @@ if [ -n "${PLEASE_CONTEXT_INPUT:-}" ]; then
   PLEASE_CONTEXT="$PLEASE_CONTEXT_INPUT"
   export PLEASE_CONTEXT
 fi
-if [ "${PLEASE_SUMMARY:?}" = false ] && [ -z "${PLEASE_GATEWAY_URL_INPUT:-}" ] && [ "${PLEASE_REGISTER-false}" != true ]; then
-  exec please "$@"
-fi
+: "${PLEASE_SUMMARY:?}"
 exec python3 "$ACTION_DIRECTORY/scripts/summary.py"

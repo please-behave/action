@@ -10,11 +10,15 @@ from pathlib import Path
 from typing import cast
 
 STATUSES = {"PASS", "FAIL", "ERROR", "NOT_RUN", "CANCELLED"}
+FAILURE_MARKERS = {"FAIL": "❌", "ERROR": "⚠️"}
 SUMMARY_BYTES = 900 * 1024
 REPORT_BYTES = 32 * 1024 * 1024
 REPORT_NAME = re.compile(r"([1-9][0-9]*)\.json")
 MAX_FIELD_CHARACTERS = 512
 MAX_FINDINGS = 20
+MAX_DETAIL_LINES = 10
+MAX_ANNOTATION_LINES = 3
+MAX_ANNOTATION_LINE_CHARACTERS = 256
 REPORTS = Path(".please/reports")
 OBSOLETE_PUBLISH_CONFIG = (
     "Remove auth and key_env from [publish] in .please/config.toml. Grant the GitHub Actions job id-token: write for GitHub OIDC."
@@ -27,6 +31,10 @@ type Json = dict[str, object]
 def command_data(value: object) -> str:
     # Annotation commands must not receive unescaped report/environment content.
     return str(value).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
+def command_property(value: str) -> str:
+    return command_data(value).replace(":", "%3A").replace(",", "%2C")
 
 
 def warning(message: object) -> None:
@@ -148,10 +156,65 @@ def rules_table(rules: list[Json], results: dict[str, Json]) -> list[str]:
     lines = ["| Plan | Status | Rule name | Description | Duration |\n| --- | --- | --- | --- | --- |\n"]
     for index, rule in enumerate(rules, 1):
         result = results[as_text(rule["id"], "invalid rule identity")]
+        status = as_text(result["status"], "invalid rule status")
+        marker = FAILURE_MARKERS.get(status)
+        if marker:
+            status = f"{marker} {status}"
         enforcement = "" if rule["blocking"] else " (non-blocking)"
-        cells = [f"{index}/{len(rules)}", f"{result['status']}{enforcement}", escape(rule_name(rule)), escape(rule["description"])]
+        cells = [f"{index}/{len(rules)}", f"{status}{enforcement}", escape(rule_name(rule)), escape(rule["description"])]
         lines.append(f"| {' | '.join(cells)} | {result['duration_ms']} ms |\n")
     lines.append("\nNon-blocking results do not replace the CLI aggregate outcome; configuration errors can still block.\n\n")
+    return lines
+
+
+def check_output(result: Json, *, tail: bool) -> str:
+    excerpts: list[str] = []
+    for stream in ("stdout", "stderr"):
+        capture = result.get(stream)
+        if not isinstance(capture, dict):
+            continue
+        captured = cast("Json", capture)
+        value = captured.get("text")
+        if not isinstance(value, str) or not value.strip():
+            continue
+        lines = value.strip("\r\n").splitlines()
+        if tail:
+            excerpt = "\n".join(
+                f"…{line[-MAX_FIELD_CHARACTERS:]}" if len(line) > MAX_FIELD_CHARACTERS else line for line in lines[-MAX_DETAIL_LINES:]
+            )
+            if len(lines) > MAX_DETAIL_LINES:
+                excerpt = f"…\n{excerpt}"
+            if captured.get("truncated") is True:
+                excerpt = f"{excerpt}\n… [CLI capture truncated]"
+        else:
+            excerpt = "\n".join(
+                f"{line[:MAX_ANNOTATION_LINE_CHARACTERS]}…" if len(line) > MAX_ANNOTATION_LINE_CHARACTERS else line
+                for line in lines[:MAX_ANNOTATION_LINES]
+            )
+        excerpts.append(f"{stream}:\n{excerpt}")
+    return "\n".join(excerpts)
+
+
+def describe_failure(result: Json) -> str:
+    reason = as_text(result["reason"], "invalid rule reason")
+    return reason.strip()[:MAX_FIELD_CHARACTERS] or str(result["status"])
+
+
+def annotate_failures(failed: list[tuple[Json, Json]]) -> None:
+    for rule, result in failed:
+        title = command_property(rule_name(rule)[:MAX_FIELD_CHARACTERS])
+        output = check_output(result, tail=False) if rule["kind"] == "check" else ""
+        print(f"::error title={title}::{command_data(output or describe_failure(result))}", flush=True)
+
+
+def check_details(failed: list[tuple[Json, Json]]) -> list[str]:
+    lines: list[str] = []
+    for rule, result in failed:
+        if rule["kind"] == "check":
+            output = html.escape(check_output(result, tail=True) or describe_failure(result))
+            lines.append(
+                f"<details>\n<summary>{escape(rule_name(rule))} — {result['status']}</summary>\n\n<pre>{output}</pre>\n\n</details>\n\n"
+            )
     return lines
 
 
@@ -188,8 +251,16 @@ def omitted_reviews(report: object) -> list[str]:
     return lines
 
 
-def render(report: object, point: str, code: int, elapsed: float) -> list[str]:
+def report_feedback(report: object, point: str, code: int, elapsed: float, *, summarize: bool) -> list[str]:
     rules, results, integrity = validate(report, point)
+    failed: list[tuple[Json, Json]] = []
+    for rule in rules:
+        result = results[as_text(rule["id"], "invalid rule identity")]
+        if result["status"] in FAILURE_MARKERS:
+            failed.append((rule, result))
+    annotate_failures(failed)
+    if not summarize:
+        return []
     data = as_object(report, "report must be an object")
     lines = [
         f"\n## Please Behave — {escape(point)}\n\n",
@@ -198,7 +269,11 @@ def render(report: object, point: str, code: int, elapsed: float) -> list[str]:
     ]
     if code != 0:
         lines.append("**Invocation exited unsuccessfully.** The saved CLI aggregate outcome is shown above.\n\n")
+    if failed:
+        names = ", ".join(escape(rule_name(rule)) for rule, _ in failed)
+        lines.append(f"{len(failed)} of {len(rules)} rules failed: {names}\n\n")
     lines.extend(rules_table(rules, results))
+    lines.extend(check_details(failed))
     lines.extend(review_details(rules, results))
     lines.extend(omitted_reviews(report))
     if integrity:
@@ -248,16 +323,18 @@ def current_report(directory: Path, previous: set[int], diagnostic: object, *, p
     return slot
 
 
-def run_summary(slot: Path | None, diagnostic: object, point: str, code: int, elapsed: float) -> list[str]:
+def run_feedback(slot: Path | OSError | ValueError, point: str, code: int, elapsed: float, *, summarize: bool) -> list[str]:
     try:
-        require(diagnostic is None, diagnostic)
-        require(slot is not None, "current invocation saved no report")
-        with cast("Path", slot).open("rb") as stream:
+        if isinstance(slot, Exception):
+            raise slot
+        with slot.open("rb") as stream:
             data = stream.read(REPORT_BYTES + 1)
         require(len(data) <= REPORT_BYTES, "report exceeds summary reader size limit")
         report = cast("object", json.loads(data))
-        return render(report, point, code, elapsed)
+        return report_feedback(report, point, code, elapsed, summarize=summarize)
     except (OSError, ValueError, TypeError, KeyError, RecursionError) as error:
+        if not summarize:
+            return []
         warning(f"{error}; inspect CLI logs and .please/reports")
         return [f"\n## Please Behave — {escape(point)}\n\n", f"CLI exit code: **{code}**. Summary unavailable: {escape(error)}.\n"]
 
@@ -368,20 +445,18 @@ def main() -> int:
 
     registration_lines, registration_error = register_if_requested(code, gateway_url)
 
-    slot = None
     try:
         slot = current_report(directory, previous, diagnostic, publishing=bool(gateway_url))
     except (OSError, ValueError) as error:
-        diagnostic = error
+        slot = error
 
-    delivery_error = publish(gateway_url, slot) if gateway_url else None
+    delivery_error = publish(gateway_url, slot if isinstance(slot, Path) else None) if gateway_url else None
     if delivery_error:
         level = "error" if delivery_error == OBSOLETE_PUBLISH_CONFIG else "warning"
         print(f"::{level}::Please Behave attestation delivery failed. {delivery_error}", flush=True)
 
     lines = registration_lines
-    if summarize:
-        lines.extend(run_summary(slot, diagnostic, point, code, elapsed))
+    lines.extend(run_feedback(slot, point, code, elapsed, summarize=summarize))
     if delivery_error:
         lines.insert(0, f"\nAttestation delivery: **Failed.** {delivery_error}\n\n")
     elif gateway_url and summarize:

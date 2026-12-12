@@ -47,7 +47,7 @@ and credentials required by its rules before running the Action.
 | `execution-point` | No | `check` | Point passed as one argument to `please run --at`. |
 | `checks-only` | No | `'false'` | `'true'` adds `--checks-only`, omitting reviews while retaining Job Summaries. Only exact true/false values are accepted. |
 | `run` | No | `'true'` | `'true'` executes after preparation; `'false'` skips execution. Other values fail. |
-| `summary` | No | `'true'` | `'true'` appends a run summary; `'false'` skips it. Registration outcomes and delivery failures still appear in the Job Summary. |
+| `summary` | No | `'true'` | `'true'` appends a run summary; `'false'` skips it. Rule failure annotations, registration outcomes and delivery failure reporting remain enabled. |
 | `gateway-url` | No | None | Gateway origin supplied as a GitHub Actions secret. Enables attestation delivery after the run. Gateway operations require GitHub OIDC and CLI `v2.2.0` or later. |
 | `context` | No | None | Context of the run, for example a matrix entry. Exported as `PLEASE_CONTEXT` for the run, summary and publish steps so the delivered attestation carries it. Without it the attestation is unchanged. The CLI validates the value; this needs a CLI release that supports `PLEASE_CONTEXT`. |
 | `publish-required` | No | `'false'` | `'true'` makes a delivery failure fail an otherwise successful Action step. |
@@ -71,7 +71,8 @@ Supported runners are GitHub-hosted Ubuntu 24.04 x64 (`ubuntu-24.04`) and ARM64
 The installer selects the matching `x86_64` or `aarch64` archive for
 `unknown-linux-gnu` or `apple-darwin`. Other OS or architecture values fail.
 It relies on the hosted runner's Bash, curl, awk, tar and install tools,
-sha256sum on Linux or shasum on macOS, and Python 3 for summaries and automatic review comparison bases. No additional packages or permissions
+sha256sum on Linux or shasum on macOS, and Python 3 for Action execution, including
+automatic review comparison bases, summaries and annotations. No additional packages or permissions
 are required for summaries.
 
 Each invocation downloads `please-<tag>-<target>.tar.gz` and `SHA256SUMS` from
@@ -184,6 +185,14 @@ Results match by technical ID and kind, so duplicate names and parallel completi
 or order. PASS, FAIL, ERROR, NOT_RUN and CANCELLED remain CLI statuses. Non-blocking
 failures stay visible; the CLI aggregate outcome remains authoritative. Integrity
 diagnostics appear separately, and empty plans are labeled explicitly.
+
+When rules fail or error, the summary lists their count and names above the table
+and marks their rows with ❌ for `FAIL` and ⚠️ for `ERROR`. Collapsed details
+below the table show the last lines of each failed or errored check's captured
+stdout and stderr, within the summary size limit. Each failed or errored rule
+also produces a GitHub error annotation, even with `summary: 'false'`. The
+annotation includes the first lines of a check's captured output when available,
+or the CLI reason for the result.
 
 Review details include the CLI status, reason and up to 20 findings with source
 locations. Reviews omitted because their change trigger did not match are labeled
