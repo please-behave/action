@@ -170,10 +170,10 @@ exit "${RESULT:-0}"
     def save(self, report: object = None) -> None:
         _ = self.fixture.write_text(json.dumps(self.report if report is None else report))
 
-    def test_zero_and_one_schemas_render_with_the_same_validation(self) -> None:
+    def test_zero_one_and_two_schemas_render_with_the_same_validation(self) -> None:
         with patch.object(Path, "cwd", return_value=self.root), patch("builtins.print"):
-            for report_version in (0, 1):
-                for plan_version in (0, 1):
+            for report_version in (0, 1, 2):
+                for plan_version in (0, 1, 2):
                     report = copy.deepcopy(self.report)
                     report["schema_version"] = report_version
                     obj(report["plan"])["plan_schema_version"] = plan_version
@@ -184,12 +184,25 @@ exit "${RESULT:-0}"
                         with self.assertRaisesRegex(ValueError, "incomplete"):
                             _ = summary.validate(report, "check")
             for field in ("schema_version", "plan_schema_version"):
-                for version in (True, False, -1, 2, 1.0, "0", None):
+                for version in (True, False, -1, 3, 1.0, "0", None):
                     report = copy.deepcopy(self.report)
                     target = report if field == "schema_version" else obj(report["plan"])
                     target[field] = version
                     with self.subTest(field=field, version=version), self.assertRaisesRegex(ValueError, "schema"):
                         _ = summary.validate(report, "check")
+
+    def test_version_two_reads_three_part_rule_versions_and_rejects_version_three(self) -> None:
+        report = copy.deepcopy(self.report)
+        report["schema_version"] = 2
+        obj(report["plan"])["plan_schema_version"] = 2
+        for rule in objects(obj(report["plan"])["scheduled"]):
+            rule["version"] = "1.2.3"
+        with patch.object(Path, "cwd", return_value=self.root), patch("builtins.print"):
+            feedback = summary.report_feedback(report, "check", 2, 0.1, summarize=True)
+            self.assertIn("CLI aggregate outcome: **ERROR**", "".join(feedback))
+            report["schema_version"] = 3
+            with self.assertRaisesRegex(ValueError, r"unsupported report schema \(expected 0, 1 or 2\)"):
+                _ = summary.validate(report, "check")
 
     def test_plan_order_statuses_names_descriptions_and_integrity(self) -> None:
         self.results().append(

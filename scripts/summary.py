@@ -81,8 +81,11 @@ def rule_name(rule: Json) -> str:
     return as_text(rule.get("id"), "invalid rule identity").rsplit(":", 1)[-1]
 
 
+SCHEMA_VERSIONS = (0, 1, 2)
+
+
 def has_schema(value: Json, key: str) -> bool:
-    return type(value.get(key)) is int and value[key] in (0, 1)
+    return type(value.get(key)) is int and value[key] in SCHEMA_VERSIONS
 
 
 def is_int(value: object) -> bool:
@@ -139,9 +142,9 @@ def validate_results(results: list[object], scheduled: dict[str, Json]) -> tuple
 
 def validate(report: object, point: str) -> tuple[list[Json], dict[str, Json], list[Json]]:
     data = as_object(report, "report must be an object")
-    require(has_schema(data, "schema_version"), "unsupported report schema (expected 0 or 1); select a compatible CLI release")
-    plan = as_object(data.get("plan"), "unsupported plan schema (expected 0 or 1)")
-    require(has_schema(plan, "plan_schema_version"), "unsupported plan schema (expected 0 or 1)")
+    require(has_schema(data, "schema_version"), "unsupported report schema (expected 0, 1 or 2); select a compatible CLI release")
+    plan = as_object(data.get("plan"), "unsupported plan schema (expected 0, 1 or 2)")
+    require(has_schema(plan, "plan_schema_version"), "unsupported plan schema (expected 0, 1 or 2)")
     require(plan.get("at") == point, "report execution point does not match this invocation")
     require(data.get("repository") == str(Path.cwd().resolve()), "report repository does not match")
     require(data.get("overall") in {"PASS", "FAIL", "ERROR"}, "invalid aggregate outcome")
