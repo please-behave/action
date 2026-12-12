@@ -4,7 +4,12 @@ import os
 import subprocess
 from collections.abc import Callable
 
-from summary import OBSOLETE_PUBLISH_CONFIG, append_summary, command_data, obsolete_publish_config, warning
+from summary import OBSOLETE_PUBLISH_CONFIG, append_summary, command_data, exit_failure, gateway_details, obsolete_publish_config, warning
+
+
+def with_details(message: str, stderr: str) -> str:
+    details = gateway_details(stderr)
+    return f"{message.removesuffix('.')} ({'; '.join(details)})." if details else message
 
 
 def run(command: list[str], outcomes: dict[str, str], failures: dict[str, tuple[str, str]]) -> tuple[str | None, str | None]:
@@ -21,8 +26,8 @@ def run(command: list[str], outcomes: dict[str, str], failures: dict[str, tuple[
         return outcome, None
     for marker, (label, message) in failures.items():
         if marker in result.stderr:
-            return label, message
-    return None, f"{' '.join(command[:3])} exited unsuccessfully (exit status {result.returncode})."
+            return label, with_details(message, result.stderr)
+    return None, exit_failure(" ".join(command[:3]), result)
 
 
 def report(fact: str, heading: str, record: Callable[[str], tuple[str | None, str | None]]) -> int:

@@ -94,11 +94,13 @@ fi
 if [ "$1" = register ]; then
   printf "%s\\n" "${REGISTER_OUTCOMES:-}"
   printf "Registration diagnostic for %s with %s\\n" "$3" "$ACTIONS_ID_TOKEN_REQUEST_TOKEN" >&2
+  printf "%s\\n" "${GATEWAY_STDERR:-}" >&2
   exit "${REGISTER_RESULT:-0}"
 fi
 if [ "$1" = publish ]; then
   printf "Publishing to %s\\n" "$3"
   printf "Publication diagnostic for %s\\n" "$3" >&2
+  printf "%s\\n" "${GATEWAY_STDERR:-}" >&2
   exit "${PUBLISH_RESULT:-0}"
 fi
 last=$(ls .please/reports | sed "s/\\.json$//" | sort -n | tail -1)
@@ -318,6 +320,53 @@ exit "${RESULT:-0}"
                 for output in (warning, *annotations, text, result.stderr):
                     self.assertNotIn("gateway.example.org", output)
                     self.assertNotIn("untrusted", output)
+
+    def test_gateway_reason_and_request_id_reach_message_annotation_and_summary(self) -> None:
+        self.save()
+        url = "https://gateway.example.org"
+        request_id = "123e4567-e89b-42d3-a456-426614174000"
+        cases = (
+            (
+                f"rejected (reason=invalid_document request_id={request_id})",
+                f"exit status 7; reason invalid_document; request id {request_id}).",
+            ),
+            ("rejected (reason=invalid_document)", "exit status 7; reason invalid_document)."),
+            ("no suffix here", "exit status 7)."),
+            ("rejected (reason=Invalid)", "exit status 7)."),
+            (f"rejected (reason={'a' * 65})", "exit status 7)."),
+            ("rejected (reason=bad-char)", "exit status 7)."),
+            ("rejected (reason=ok request_id=not-a-uuid)", "exit status 7; reason ok)."),
+            (f"first (reason=old)\nlast (reason=new request_id={request_id})\nlater line", f"reason new; request id {request_id})."),
+            (f"first (reason=old)\nlast (reason=new request_id={request_id}) trailing", "reason old)."),
+        )
+        for stderr, expected in cases:
+            for command, extra in (("publish", {}), ("register", {"PLEASE_REGISTER": "true"})):
+                with self.subTest(stderr=stderr, command=command):
+                    self.output.unlink(missing_ok=True)
+                    result = self.run_action(
+                        0, PLEASE_GATEWAY_URL_INPUT=url, GATEWAY_STDERR=stderr, PUBLISH_RESULT="7", REGISTER_RESULT="7", **extra
+                    )
+                    text = self.output.read_text()
+                    self.assertIn(f"please {command} exited unsuccessfully (", text)
+                    for output in (result.stdout, text):
+                        self.assertIn(expected, output)
+                    self.assertNotIn("(reason=", result.stdout + text)
+                    self.assertNotIn(url, result.stdout.replace(f"::add-mask::{url}", "") + text + result.stderr)
+
+    def test_hostile_gateway_stderr_only_relays_validated_values(self) -> None:
+        self.save()
+        url = "https://gateway.example.org"
+        request_id = "123e4567-e89b-42d3-a456-426614174000"
+        stderr = (
+            "::error::forged\n::add-mask::secret\nline%0Abreak \x1b[31mred\x1b[0m\n"
+            f"\x1b[31m{url} ::error::x (reason=invalid_document request_id={request_id})"
+        )
+        result = self.run_action(0, PLEASE_GATEWAY_URL_INPUT=url, GATEWAY_STDERR=stderr, PUBLISH_RESULT="7")
+        text = self.output.read_text()
+        self.assertIn(f"reason invalid_document; request id {request_id}", text)
+        for output in (result.stdout.replace(f"::add-mask::{url}", ""), text, result.stderr):
+            for forbidden in ("forged", "secret", "%0Abreak", "\x1b", url, "::error::x"):
+                self.assertNotIn(forbidden, output)
 
     def test_publish_success_with_summary_disabled(self) -> None:
         self.save()

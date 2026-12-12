@@ -14,6 +14,10 @@ FAILURE_MARKERS = {"FAIL": "❌", "ERROR": "⚠️"}
 SUMMARY_BYTES = 900 * 1024
 REPORT_BYTES = 32 * 1024 * 1024
 REPORT_NAME = re.compile(r"([1-9][0-9]*)\.json")
+GATEWAY_SUFFIX = re.compile(
+    r" \(reason=([a-z][a-z0-9_]{0,63})(?: request_id=([^\s)]*))?\)$",
+)
+REQUEST_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 MAX_FIELD_CHARACTERS = 512
 MAX_FINDINGS = 20
 MAX_DETAIL_LINES = 10
@@ -339,6 +343,24 @@ def run_feedback(slot: Path | OSError | ValueError, point: str, code: int, elaps
         return [f"\n## Please Behave — {escape(point)}\n\n", f"CLI exit code: **{code}**. Summary unavailable: {escape(error)}.\n"]
 
 
+def gateway_details(stderr: str) -> list[str]:
+    """Relay only the validated reason and request ID of the last gateway diagnostic line; stderr is never shown."""
+    match = None
+    for line in stderr.splitlines():
+        match = GATEWAY_SUFFIX.search(line.rstrip()) or match
+    if not match:
+        return []
+    details = [f"reason {match[1]}"]
+    if match[2] and REQUEST_ID.fullmatch(match[2]):
+        details.append(f"request id {match[2]}")
+    return details
+
+
+def exit_failure(command: str, result: subprocess.CompletedProcess[str]) -> str:
+    details = [f"exit status {result.returncode}", *gateway_details(result.stderr)]
+    return f"{command} exited unsuccessfully ({'; '.join(details)})."
+
+
 def obsolete_publish_config(result: subprocess.CompletedProcess[str]) -> bool:
     return result.returncode != 0 and "in [publish]; remove auth and key_env." in result.stderr
 
@@ -361,7 +383,7 @@ def publish(gateway_url: str, slot: Path | None) -> str | None:
     if obsolete_publish_config(result):
         return OBSOLETE_PUBLISH_CONFIG
     if result.returncode != 0:
-        return f"please publish exited unsuccessfully (exit status {result.returncode})."
+        return exit_failure("please publish", result)
     return None
 
 
@@ -389,7 +411,7 @@ def register(gateway_url: str) -> tuple[list[str], str | None]:
         if outcome.startswith(("created ", "unchanged ", "conflict ")) or outcome == "No rule directories to register."
     )
     lines.append("\n")
-    error = f"please register exited unsuccessfully (exit status {result.returncode})." if result.returncode else None
+    error = exit_failure("please register", result) if result.returncode else None
     return lines, error
 
 
@@ -453,7 +475,7 @@ def main() -> int:
     delivery_error = publish(gateway_url, slot if isinstance(slot, Path) else None) if gateway_url else None
     if delivery_error:
         level = "error" if delivery_error == OBSOLETE_PUBLISH_CONFIG else "warning"
-        print(f"::{level}::Please Behave attestation delivery failed. {delivery_error}", flush=True)
+        print(f"::{level}::Please Behave attestation delivery failed. {command_data(delivery_error)}", flush=True)
 
     lines = registration_lines
     lines.extend(run_feedback(slot, point, code, elapsed, summarize=summarize))

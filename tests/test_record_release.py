@@ -36,6 +36,7 @@ if [ -n "${CONFLICT:-}" ]; then echo "Release version conflicts with a recorded 
 if [ -n "${OBSOLETE_CONFIG:-}" ]; then
   echo 'unknown field `key_env` in [publish]; remove auth and key_env.' >&2
 fi
+if [ -n "${GATEWAY_STDERR:-}" ]; then printf "%s\\n" "$GATEWAY_STDERR" >&2; fi
 exit "${RESULT:-0}"
 """
         )
@@ -97,6 +98,44 @@ exit "${RESULT:-0}"
                 self.assertIn("**Failed.**", self.summary())
                 self.assertIn("exit status 2", self.summary())
                 self.assertNotIn("diagnostic", self.summary() + result.stdout + result.stderr)
+
+    def test_gateway_reason_and_request_id_reach_message_annotation_and_summary(self) -> None:
+        request_id = "123e4567-e89b-42d3-a456-426614174000"
+        known = {"CONFLICT": "1"}
+        cases = (
+            (f"x (reason=invalid_document request_id={request_id})", f"reason invalid_document; request id {request_id}"),
+            ("x (reason=invalid_document)", "reason invalid_document"),
+            ("x (reason=Invalid)", None),
+            (f"x (reason={'a' * 65})", None),
+            ("x (reason=bad-char)", None),
+            ("x (reason=ok request_id=not-a-uuid)", "reason ok"),
+            ("no suffix", None),
+        )
+        for stderr, details in cases:
+            for env in ({}, known):
+                with self.subTest(stderr=stderr, known=bool(env)):
+                    self.output.unlink(missing_ok=True)
+                    result = self.run_script(RESULT="2", GATEWAY_STDERR=stderr, **env)
+                    for output in (result.stdout, self.summary()):
+                        self.assertNotIn("(reason=", output)
+                        self.assertNotIn(URL, output.replace(f"::add-mask::{URL}", ""))
+                        if details:
+                            self.assertIn(details + ")", output)
+                        else:
+                            self.assertNotIn("reason", output)
+                            self.assertNotIn("request id", output)
+
+    def test_hostile_gateway_stderr_only_relays_validated_values(self) -> None:
+        request_id = "123e4567-e89b-42d3-a456-426614174000"
+        stderr = (
+            "::error::forged\n::add-mask::secret\nline%0Abreak \x1b[31mred\x1b[0m\n"
+            f"\x1b[31m{URL} ::error::x (reason=invalid_document request_id={request_id})"
+        )
+        result = self.run_script(RESULT="2", GATEWAY_STDERR=stderr)
+        self.assertIn(f"reason invalid_document; request id {request_id}", self.summary())
+        for output in (result.stdout.replace(f"::add-mask::{URL}", ""), self.summary(), result.stderr):
+            for forbidden in ("forged", "secret", "%0Abreak", "\x1b", URL, "::error::x"):
+                self.assertNotIn(forbidden, output)
 
     def test_success_without_a_known_outcome_is_a_failure(self) -> None:
         result = self.run_script(STDOUT="something else", PLEASE_PUBLISH_REQUIRED="true")

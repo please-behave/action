@@ -103,6 +103,14 @@ job `id-token: write` alongside `contents: read`. Remove obsolete `auth` and
 `key_env` entries from `[publish]` in `.please/config.toml`; the CLI rejects
 them and the Action fails the step.
 
+When publishing, registering or recording a release or deployment fails at the gateway,
+the annotation and the Job Summary show the CLI exit status. With a CLI release that
+appends a reason and a request ID to its gateway diagnostics, they also show `reason`
+and `request id`, for example `please register exited unsuccessfully (exit status 2;
+reason invalid_document; request id <uuid>).` Only these two validated values are relayed:
+the rest of the CLI's stderr is never printed, because it may contain the secret gateway
+origin. Without such a CLI release the messages show the exit status only.
+
 See the [publishing workflow](docs/publishing.md), the
 [registration workflow](docs/publishing.md#registering-rules-and-rule-sets),
 the [release recording workflow](docs/publishing.md#recording-a-release),
