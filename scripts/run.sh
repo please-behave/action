@@ -1,6 +1,9 @@
 #!/bin/sh
 set +x
 set -eu
+if [ "${PLEASE_RUN-true}" = false ]; then
+  exec python3 "${ACTION_DIRECTORY:?}/scripts/summary.py"
+fi
 : "${PLEASE_EXECUTION_POINT_INPUT:?}"
 case "${PLEASE_CHECKS_ONLY-false}" in
 true | false) ;;

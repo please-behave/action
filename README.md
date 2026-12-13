@@ -34,8 +34,8 @@ jobs:
           execution-point: check
 ```
 
-Check out a Git repository with `.please/` configuration and prepare the tools
-and credentials required by its rules before running the Action.
+For a governance run, check out a Git repository with `.please/` configuration
+and prepare the tools and credentials required by its rules.
 
 ## Inputs
 
@@ -46,12 +46,12 @@ and credentials required by its rules before running the Action.
 | `sync` | No | `'false'` | `'true'` runs `please sync --yes` before execution, including when `run: 'false'`. |
 | `execution-point` | No | `check` | Point passed as one argument to `please run --at`. |
 | `checks-only` | No | `'false'` | `'true'` adds `--checks-only`, omitting reviews while retaining Job Summaries. Only exact true/false values are accepted. |
-| `run` | No | `'true'` | `'true'` executes after preparation; `'false'` skips execution. Other values fail. |
+| `run` | No | `'true'` | `'true'` runs governance after preparation. `'false'` skips the governance run. |
 | `summary` | No | `'true'` | `'true'` appends a run summary; `'false'` skips it. Rule failure annotations, registration outcomes and delivery failure reporting remain enabled. |
 | `gateway-url` | No | None | Gateway origin supplied as a GitHub Actions secret. Enables attestation delivery after the run. Gateway operations require GitHub OIDC and CLI `v2.2.0` or later. |
 | `context` | No | None | Context of the run, for example a matrix entry. Exported as `PLEASE_CONTEXT` for the run, summary and publish steps so the delivered attestation carries it. Without it the attestation is unchanged. The CLI validates the value; this needs a CLI release that supports `PLEASE_CONTEXT`. |
 | `publish-required` | No | `'false'` | `'true'` makes a delivery failure fail an otherwise successful Action step. |
-| `register` | No | `'false'` | `'true'` invokes `please register` after a successful run to register rules, Rule Sets and deployment targets. Requires `gateway-url`. Any registration failure fails the step. |
+| `register` | No | `'false'` | `'true'` invokes `please register` after a successful run, or directly with `run: 'false'`. Requires `gateway-url`. Any registration failure fails the step. |
 | `release-version` | No | None | Records a release with this version after the optional run, also with `run: 'false'`, by invoking `please record release`. Without `gateway-url` the step does nothing and says so. |
 | `release-commit` | No | None | Full Git object ID of the released commit, defaulting to `HEAD`. Requires `release-version`. |
 | `deployment-target` | No | None | Records a deployment to this registered target after the optional run, also with `run: 'false'`, by invoking `please record deployment`. Requires `deployment-repository` and exactly one of `deployment-version` and `deployment-commit`. Without `gateway-url` the step does nothing and says so. |
@@ -97,8 +97,8 @@ should omit reviews. Each execution still produces its own summary by default.
 Prepare any required services before invoking the Action. For example, headless
 GUI checks can start Xvfb in a preceding step and set `DISPLAY` on the Action step; the Action continues to own CLI execution and summary generation.
 
-Publishing attestations, registering rules, Rule Sets and deployment targets,
-and recording releases or deployments use GitHub OIDC exclusively. Grant the
+Publishing attestations, registering rules, Rule Sets, deployment targets and
+policies, and recording releases or deployments use GitHub OIDC exclusively. Grant the
 job `id-token: write` alongside `contents: read`. Remove obsolete `auth` and
 `key_env` entries from `[publish]` in `.please/config.toml`; the CLI rejects
 them and the Action fails the step.
@@ -115,6 +115,10 @@ See the [publishing workflow](docs/publishing.md), the
 [registration workflow](docs/publishing.md#registering-rules-and-rule-sets),
 the [release recording workflow](docs/publishing.md#recording-a-release),
 and the [deployment recording workflow](docs/publishing.md#recording-a-deployment).
+
+To register committed `policy.toml` files in a repository without `.please/`,
+set `register: 'true'` and `run: 'false'`. Use a CLI release with policy registration
+support and follow the [policy registration workflow](docs/publishing.md#registering-policies-without-a-run).
 
 ### Tools managed by mise
 
@@ -180,8 +184,9 @@ Execution appends a separate Markdown summary to the current step's
 Action invocations keep independent summaries, including within one job. Existing
 summary content is preserved; reports are never aggregated across points.
 Use `summary: 'false'` to skip the run summary. Registration outcomes and delivery
-failures still appear in the Job Summary. Install-only mode
-(`run: 'false'`) produces no summary and does not touch reports.
+failures still appear in the Job Summary. With `run: 'false'` and
+`register: 'true'`, the Action appends registration outcomes without reading
+reports. An install-only invocation produces no summary.
 
 The summary shows the CLI aggregate outcome, exact exit code, measured CLI wall
 clock duration and a table in `plan.scheduled` order. Each row shows its plan

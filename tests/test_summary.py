@@ -114,6 +114,7 @@ exit "${RESULT:-0}"
             PATH=str(self.root) + os.pathsep + os.environ["PATH"],
             GITHUB_EVENT_NAME="",
             ACTION_DIRECTORY=str(ROOT),
+            PLEASE_RUN="true",
             PLEASE_SUMMARY="true",
             PLEASE_EXECUTION_POINT_INPUT="check",
             GITHUB_STEP_SUMMARY=str(self.output),
@@ -419,6 +420,54 @@ exit "${RESULT:-0}"
             result.stdout.splitlines(), [f"::add-mask::{url}", "::error title=Same name::FAIL", "::error title=Same name::ERROR"]
         )
         self.assertEqual(result.stderr, "")
+
+    def test_register_only_summarizes_policy_outcomes_without_governance_configuration(self) -> None:
+        self.reports.rmdir()
+        self.reports.parent.rmdir()
+        _ = (self.root / "policy.toml").write_text(
+            'kind = "please-behave/policy"\nformat = 2\nversion = "2.8"\nclasses = {}\nassignments = []\n'
+        )
+        git_env = dict(self.env, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+        for args in (
+            ["init", "--quiet"],
+            ["add", "policy.toml"],
+            ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.org", "commit", "--quiet", "-m", "Add policy"],
+        ):
+            _ = subprocess.run(["git", *args], cwd=self.root, env=git_env, check=True, capture_output=True)
+        url = "https://gateway.example.org"
+        for outcome, status in (
+            ("created", 0),
+            ("unchanged", 0),
+            ("conflict (content changed without a new version)", 2),
+        ):
+            with self.subTest(outcome=outcome):
+                (self.root / "invocations").unlink(missing_ok=True)
+                self.output.unlink(missing_ok=True)
+                result = self.run_action(
+                    GITHUB_EVENT_NAME="push",
+                    PLEASE_EXECUTION_POINT_INPUT="",
+                    PLEASE_GATEWAY_URL_INPUT=url,
+                    PLEASE_REGISTER="true",
+                    PLEASE_RUN="false",
+                    PLEASE_SUMMARY="false",
+                    REGISTER_OUTCOMES=f"{outcome} policy 2.8 (.)",
+                    REGISTER_RESULT=str(status),
+                )
+                self.assertEqual(result.returncode, int(status != 0), result.stderr)
+                self.assertEqual((self.root / "invocations").read_text().splitlines(), ["register", "--gateway-url", url])
+                self.assertFalse(self.reports.parent.exists())
+                text = self.output.read_text()
+                self.assertEqual(text.count("## "), 1)
+                self.assertIn("## Registration", text)
+                self.assertIn(f"{outcome.split()[0]} ", text)
+                self.assertIn("policy 2&#46;8 &#40;&#46;&#41;", text)
+                self.assertNotIn("Attestation delivery", text)
+                self.assertNotIn(url, text)
+                if status:
+                    self.assertIn("::error::Please Behave registration failed", result.stdout)
+                    self.assertIn("content changed without a new version", text)
+                    self.assertIn("exit status 2", text)
+                self.assertEqual(result.stderr, "")
 
     def test_obsolete_publish_config_fails_with_migration_guidance(self) -> None:
         self.save()

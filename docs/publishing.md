@@ -119,6 +119,45 @@ failure fails the step, and attestation delivery follows its own policy.
 The CLI also registers the deployment targets configured in the repository
 after the Rule Sets. Register targets before recording deployments to them.
 
+## Registering policies without a run
+
+Set `register: 'true'` and `run: 'false'` to register committed `policy.toml` files
+from a repository without `.please/`. Use an Action release with register-only
+support and a CLI release with policy registration support. Without
+`.please/config.toml`, the CLI registers only policies and derives the repository
+identity from the checkout's network Git remote named `origin`.
+
+```yaml
+name: Register policies
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  register:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: please-behave/action@<action-tag>
+        with:
+          version: <cli-tag>
+          run: 'false'
+          register: 'true'
+          gateway-url: ${{ secrets.PLEASE_GATEWAY_URL }}
+```
+
+The Action prepares the CLI and calls `please register` without executing
+governance or publishing an attestation. Leave `sync` at its default of
+`'false'` in a repository without governance configuration. The Job Summary lists
+created, unchanged and conflicting policies even with `summary: 'false'`.
+A conflict fails the step. Raise the version of the conflicting policy before
+retrying.
+
 ## Recording a release
 
 Set `release-version` to report a release to the gateway, for example from a

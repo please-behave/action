@@ -96,8 +96,10 @@ class ActionTests(unittest.TestCase):
     def test_execution_point_is_one_argument_and_status_is_preserved(self) -> None:
         self.assertEqual(self.install().returncode, 0)
         metadata = (ROOT / "action.yml").read_text()
-        self.assertIn("if: inputs.run == 'true'", metadata)
-        command = metadata.split("- name: Record release")[0].split("      run: ")[-1].strip()
+        execution = metadata.split("- name: Run or register with Please Behave")[1].split("- name: Record release")[0]
+        self.assertIn("if: inputs.run == 'true' || inputs.register == 'true'", execution)
+        self.assertIn("PLEASE_RUN: ${{ inputs.run }}", execution)
+        command = execution.split("      run: ")[-1].strip()
         for point, status in (
             ("check", 0),
             ("custom", 0),
@@ -113,6 +115,7 @@ class ActionTests(unittest.TestCase):
                     env=dict(
                         self.env,
                         PATH=self.path_file.read_text().strip() + os.pathsep + self.env["PATH"],
+                        PLEASE_RUN="true",
                         PLEASE_EXECUTION_POINT_INPUT=point,
                         RESULT=str(status),
                     ),

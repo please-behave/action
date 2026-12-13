@@ -39,8 +39,8 @@ inputs:
     default: 'false'
   register:
     description: >-
-      Register committed rule versions, Rule Sets and deployment targets after a successful run (true or false).
-      Requires gateway-url and a version for each Rule Set.
+      Register committed rule versions, Rule Sets, deployment targets and policies (true or false).
+      Requires gateway-url and a version for each Rule Set. Use run: 'false' to register without running governance.
     required: false
     default: 'false'
   release-version:
@@ -90,10 +90,11 @@ runs:
       if: inputs.sync == 'true'
       shell: bash
       run: please sync --yes
-    - name: Run Please Behave
-      if: inputs.run == 'true'
+    - name: Run or register with Please Behave
+      if: inputs.run == 'true' || inputs.register == 'true'
       shell: bash
       env:
+        PLEASE_RUN: ${{ inputs.run }}
         PLEASE_EXECUTION_POINT_INPUT: ${{ inputs.execution-point }}
         PLEASE_SUMMARY: ${{ inputs.summary }}
         PLEASE_CHECKS_ONLY: ${{ inputs.checks-only }}

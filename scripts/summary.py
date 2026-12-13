@@ -1,4 +1,4 @@
-"""Run governance, optionally register rule versions and publish the report, and summarize the results."""
+"""Run governance, register definitions, publish reports and summarize the results."""
 
 import html
 import json
@@ -390,8 +390,8 @@ def publish(gateway_url: str, slot: Path | None) -> str | None:
     return None
 
 
-def register(gateway_url: str) -> tuple[list[str], str | None]:
-    lines = ["\n## Rule version registration\n\n"]
+def register(gateway_url: str, heading: str) -> tuple[list[str], str | None]:
+    lines = [f"\n## {heading}\n\n"]
     if not gateway_url:
         return lines, "The gateway-url input is required when register is true."
     try:
@@ -407,7 +407,7 @@ def register(gateway_url: str) -> tuple[list[str], str | None]:
     if obsolete_publish_config(result):
         return lines, OBSOLETE_PUBLISH_CONFIG
     # The CLI emits outcomes on stdout and diagnostics on stderr. Only render
-    # outcome lines as inert Markdown, since they contain local rule paths.
+    # outcome lines as inert Markdown, since they contain local paths.
     lines.extend(
         f"- {escape(outcome.replace(gateway_url, '[redacted]'))}\n"
         for outcome in result.stdout.splitlines()
@@ -441,22 +441,28 @@ def write_summary(lines: list[str]) -> None:
         warning(f"could not append GITHUB_STEP_SUMMARY: {error}; inspect CLI logs/report")
 
 
-def register_if_requested(code: int, gateway_url: str) -> tuple[list[str], str | None]:
+def register_if_requested(code: int, gateway_url: str, *, standalone: bool = False) -> tuple[list[str], str | None]:
     if code != 0 or os.environ.get("PLEASE_REGISTER") != "true":
         return [], None
-    lines, error = register(gateway_url)
+    lines, error = register(gateway_url, "Registration" if standalone else "Rule version registration")
     if error:
         lines.append(f"**Failed.** {error}\n\n")
-        print(f"::error::Please Behave rule registration failed. {error}", flush=True)
+        operation = "registration" if standalone else "rule registration"
+        print(f"::error::Please Behave {operation} failed. {error}", flush=True)
     return lines, error
 
 
 def main() -> int:
-    point = os.environ["PLEASE_EXECUTION_POINT_INPUT"]
-    summarize = os.environ.get("PLEASE_SUMMARY", "true") == "true"
     gateway_url = os.environ.pop("PLEASE_GATEWAY_URL_INPUT", "")
     if gateway_url:
         print(f"::add-mask::{command_data(gateway_url)}", flush=True)
+    if os.environ.get("PLEASE_RUN") == "false":
+        lines, error = register_if_requested(0, gateway_url, standalone=True)
+        write_summary(lines)
+        return int(error is not None)
+
+    point = os.environ["PLEASE_EXECUTION_POINT_INPUT"]
+    summarize = os.environ.get("PLEASE_SUMMARY", "true") == "true"
     directory = Path.cwd() / REPORTS
     previous: set[int] = set()
     diagnostic: object = None
