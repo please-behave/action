@@ -4,13 +4,17 @@ set -eu
 
 echo "REAL_PYTHON=$(command -v python3)" >>"${GITHUB_ENV:?}"
 mv .please "${RUNNER_TEMP:?}/original-please"
-mkdir -p .please/checks/fixture "$RUNNER_TEMP/summary-tools"
+mkdir -p .please/rules/checks/fixture "$RUNNER_TEMP/summary-tools"
 cat >.please/config.toml <<'EOF'
+kind = "please-behave/project"
+format = 2
 project = "Summary acceptance"
 [execution_points]
 custom = ["summary-first", "summary-second"]
 EOF
-cat >.please/checks/fixture/rule.toml <<'EOF'
+cat >.please/rules/checks/fixture/rule.toml <<'EOF'
+kind = "please-behave/rule"
+format = 2
 id = "fixture"
 description = "Hosted composite summary acceptance"
 run_at = ["summary-first", "summary-second"]

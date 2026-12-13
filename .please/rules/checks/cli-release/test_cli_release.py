@@ -7,7 +7,6 @@ from types import ModuleType
 from typing import Protocol, TypedDict, cast, final, override
 from unittest.mock import call, patch
 
-ROOT = Path(__file__).resolve().parents[3]
 VERSION = "v0.1.0"
 ASSET_NAMES = (
     "SHA256SUMS",
@@ -37,17 +36,17 @@ class CliReleaseModule(Protocol):
     def main(self) -> None: ...
 
 
-def load_module(name: str, relative: str) -> ModuleType:
-    spec = importlib.util.spec_from_file_location(name, ROOT / relative)
+def load_module(name: str, path: Path) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(name, path)
     if spec is None or spec.loader is None:
-        message = f"{relative} cannot be loaded"
+        message = f"{path} cannot be loaded"
         raise ImportError(message)
     loaded = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(loaded)
     return loaded
 
 
-module = load_module("cli_release", ".please/checks/cli-release/check.py")
+module = load_module("cli_release", Path(__file__).resolve().with_name("check.py"))
 cli_release = cast("CliReleaseModule", cast("object", module))
 
 

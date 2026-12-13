@@ -1,3 +1,5 @@
+kind = "please-behave/rule"
+format = 2
 id = "python-tests"
 version = "1.3"
 name = "Python tests"
@@ -21,5 +23,5 @@ changed_files = [
   "package.json",
   "package-lock.json",
   "mise.toml",
-  ".please/checks/**",
+  ".please/rules/checks/**",
 ]

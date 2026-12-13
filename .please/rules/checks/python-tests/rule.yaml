@@ -7,7 +7,7 @@ value: >-
   One gate covers all test locations, and a new local rule with tests is picked up
   without extra wiring.
 conditions:
-  - statement: The tests are discovered with unittest in tests, in .github/scripts and in every directory below .please/checks, and all of them pass.
+  - statement: The tests are discovered with unittest in tests, in .github/scripts and in every directory below .please/rules/checks, and all of them pass.
     rationale: These are the places where the repository keeps Python tests next to the code they test.
 success_criteria:
   - A failing test fails the rule.

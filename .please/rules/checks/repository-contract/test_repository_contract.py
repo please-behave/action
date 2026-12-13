@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from typing import final, override
 
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = Path(__file__).resolve().parents[4]
 
 
 @final
@@ -28,7 +28,11 @@ class RepositoryTests(unittest.TestCase):
 
     def check(self) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            ["node", str(ROOT / ".please/checks/repository-contract/check.mjs")], cwd=self.root, capture_output=True, text=True, check=False
+            ["node", str(Path(__file__).resolve().with_name("check.mjs"))],
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+            check=False,
         )
 
     def test_current_contract(self) -> None:
