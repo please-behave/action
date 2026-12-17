@@ -211,3 +211,39 @@ unchanged or went to an unknown target, even with `summary: 'false'`. Any other
 failure, including an unknown target, produces a warning and a Job Summary
 entry. Set `publish-required: 'true'` to make it fail the step. Missing or
 ambiguous inputs fail the step.
+
+## Linking the Job Summary to the cockpit
+
+With `cockpit-links: 'true'` the Job Summary links to the Please Behave cockpit.
+The default `'false'` leaves the summary unchanged and reads no cockpit address.
+
+> **Warning:** Every link contains the cockpit address. The Job Summary of a
+> public repository is readable by anyone, so enabling the links there discloses
+> the address even when the cockpit itself is private. Enable them only when
+> that is acceptable.
+
+Set the origin in `PLEASE_COCKPIT_URL`, for example from an organization or
+repository variable. It must be an absolute `https` or `http` origin without
+credentials, path, query or fragment.
+
+```yaml
+      - uses: please-behave/action@<action-tag>
+        env:
+          PLEASE_COCKPIT_URL: ${{ vars.PLEASE_COCKPIT_URL }}
+        with:
+          version: v2.2.0
+          gateway-url: ${{ secrets.PLEASE_GATEWAY_URL }}
+          cockpit-links: 'true'
+```
+
+The summary then contains:
+
+- each rule name linked to `/rules/detail`, when the report's rule metadata
+  supplies a source, path, ID and version. Other rules stay plain text.
+- one line linking to `/commits/detail` for the commit of the report's snapshot,
+  only when this invocation delivered its attestation successfully. The
+  repository in the link is lowercase, as the gateway records it.
+
+With an invalid or missing address the summary says so in one line and shows no
+links; the step outcome does not change. The address appears nowhere else:
+not in the log, in annotations or in other summary text.

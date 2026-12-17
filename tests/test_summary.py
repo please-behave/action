@@ -4,9 +4,11 @@ import copy
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import tempfile
 import unittest
+from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 from typing import Protocol, cast, final, override
@@ -20,7 +22,9 @@ ROOT = Path(__file__).resolve().parents[1]
 class SummaryModule(Protocol):
     SUMMARY_BYTES: int
 
-    def report_feedback(self, report: object, point: str, code: int, elapsed: float, *, summarize: bool) -> list[str]: ...
+    Execution: Callable[[int, float], object]
+
+    def report_feedback(self, report: object, point: str, execution: object, *, summarize: bool) -> list[str]: ...
 
     def validate(self, report: object, point: str) -> tuple[list[Json], dict[str, Json], list[Json]]: ...
 
@@ -179,7 +183,7 @@ exit "${RESULT:-0}"
                     report["schema_version"] = report_version
                     obj(report["plan"])["plan_schema_version"] = plan_version
                     with self.subTest(report=report_version, plan=plan_version):
-                        feedback = summary.report_feedback(report, "check", 2, 0.1, summarize=True)
+                        feedback = summary.report_feedback(report, "check", summary.Execution(2, 0.1), summarize=True)
                         self.assertIn("CLI aggregate outcome: **ERROR**", "".join(feedback))
                         _ = objects(report["results"]).pop()
                         with self.assertRaisesRegex(ValueError, "incomplete"):
@@ -199,7 +203,7 @@ exit "${RESULT:-0}"
         for rule in objects(obj(report["plan"])["scheduled"]):
             rule["version"] = "1.2.3"
         with patch.object(Path, "cwd", return_value=self.root), patch("builtins.print"):
-            feedback = summary.report_feedback(report, "check", 2, 0.1, summarize=True)
+            feedback = summary.report_feedback(report, "check", summary.Execution(2, 0.1), summarize=True)
             self.assertIn("CLI aggregate outcome: **ERROR**", "".join(feedback))
             report["schema_version"] = 3
             with self.assertRaisesRegex(ValueError, r"unsupported report schema \(expected 0, 1 or 2\)"):
@@ -271,6 +275,115 @@ exit "${RESULT:-0}"
                 self.assertEqual(invocation.read_text().splitlines(), ["run", "--at", "check"])
                 self.assertNotIn("add-mask", result.stdout)
                 self.assertNotIn("Attestation delivery", self.output.read_text())
+
+    def cockpit_report(self) -> None:
+        self.report["snapshot"] = {"head": "a" * 40}
+        for rule in self.rules()[:2]:
+            rule["rule_metadata"] = {"source": "github.com/Org/rules", "path": "rules/a b", "id": "x&y", "version": "1.2"}
+        self.save()
+
+    def test_cockpit_switch_off_reads_nothing_and_leaves_summary_unchanged(self) -> None:
+        self.cockpit_report()
+        baseline = self.root / "baseline.md"
+        for env in ({}, {"PLEASE_COCKPIT_LINKS": "false", "PLEASE_COCKPIT_URL": "https://cockpit.example.org"}):
+            with self.subTest(env=env):
+                self.output.unlink(missing_ok=True)
+                _ = self.run_action(2, PLEASE_GATEWAY_URL_INPUT="", **env)
+                text = re.sub(r"[0-9.]+ s \(wall", "N s (wall", self.output.read_text())
+                self.assertNotIn("cockpit", text.lower())
+                if not baseline.exists():
+                    _ = baseline.write_text(text)
+                self.assertEqual(text, baseline.read_text())
+
+    def test_cockpit_address_missing_or_invalid_shows_one_line_without_links(self) -> None:
+        self.cockpit_report()
+        invalid = (
+            None,
+            "",
+            "cockpit.example.org",
+            "ftp://cockpit.example.org",
+            "https://user:secret@cockpit.example.org",
+            "https://cockpit.example.org/path",
+            "https://cockpit.example.org/",
+            "https://cockpit.example.org?x=1",
+            "https://cockpit.example.org#top",
+            "https://cockpit.example.org:99999",
+        )
+        for value in invalid:
+            with self.subTest(value=value):
+                self.output.unlink(missing_ok=True)
+                env = {} if value is None else {"PLEASE_COCKPIT_URL": value}
+                result = self.run_action(2, PLEASE_COCKPIT_LINKS="true", **env)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                text = self.output.read_text()
+                self.assertEqual(text.count("Cockpit links are enabled, but the cockpit address is missing or invalid."), 1)
+                self.assertNotIn("](", text)
+                if value:
+                    self.assertNotIn(value, text + result.stdout + result.stderr)
+
+    def test_cockpit_links_rules_with_identity_and_commit_after_delivery(self) -> None:
+        self.cockpit_report()
+        origin = "https://cockpit.example.org"
+        result = self.run_action(
+            2,
+            PLEASE_COCKPIT_LINKS="true",
+            PLEASE_COCKPIT_URL=origin,
+            PLEASE_GATEWAY_URL_INPUT="https://gateway.example.org",
+            GITHUB_REPOSITORY="Owner/Repo",
+        )
+        text = self.output.read_text()
+        rule = f"{origin}/rules/detail?source=github.com%2FOrg%2Frules&path=rules%2Fa%20b&id=x%26y&version=1.2"
+        self.assertEqual(text.count(f"]({rule})"), 2)
+        self.assertEqual(text.count("](" + origin + "/rules/detail"), 2)
+        commit = f"{origin}/commits/detail?repository=github.com%2Fowner%2Frepo&commit={'a' * 40}"
+        self.assertIn(f"[Open this commit in the cockpit]({commit})", text)
+        self.assertNotIn(origin, result.stdout + result.stderr)
+        self.assertNotIn("::error", result.stdout.replace("::error title=Same name::", ""))
+
+    def test_cockpit_commit_link_needs_successful_delivery(self) -> None:
+        self.cockpit_report()
+        env = {"PLEASE_COCKPIT_LINKS": "true", "PLEASE_COCKPIT_URL": "https://cockpit.example.org", "GITHUB_REPOSITORY": "o/r"}
+        for extra in ({}, {"PLEASE_GATEWAY_URL_INPUT": "https://gateway.example.org", "PUBLISH_RESULT": "7"}):
+            with self.subTest(extra=extra):
+                self.output.unlink(missing_ok=True)
+                result = self.run_action(2, **env, **extra)
+                text = self.output.read_text()
+                self.assertNotIn("/commits/detail", text)
+                self.assertIn("/rules/detail", text)
+                self.assertNotIn("cockpit.example.org", result.stdout + result.stderr)
+
+    def test_cockpit_commit_link_needs_a_full_commit_id(self) -> None:
+        env = {
+            "PLEASE_COCKPIT_LINKS": "true",
+            "PLEASE_COCKPIT_URL": "https://cockpit.example.org",
+            "PLEASE_GATEWAY_URL_INPUT": "https://gateway.example.org",
+            "GITHUB_REPOSITORY": "o/r",
+        }
+        for head in (None, "abc123", "A" * 40):
+            with self.subTest(head=head):
+                self.cockpit_report()
+                obj(self.report["snapshot"])["head"] = head
+                self.save()
+                self.output.unlink(missing_ok=True)
+                _ = self.run_action(2, **env)
+                self.assertNotIn("/commits/detail", self.output.read_text())
+
+    def test_cockpit_rules_without_publishable_identity_stay_plain(self) -> None:
+        self.cockpit_report()
+        incomplete = (
+            {"source": "s", "path": "p", "id": "i"},
+            {"path": "p", "id": "i", "version": "1.0"},
+            "x",
+            {"source": "s" * 257, "path": "p", "id": "i", "version": "1.0"},
+        )
+        for metadata in incomplete:
+            with self.subTest(metadata=metadata):
+                self.rules()[0]["rule_metadata"] = metadata
+                _ = self.rules()[1].pop("rule_metadata", None)
+                self.save()
+                self.output.unlink(missing_ok=True)
+                _ = self.run_action(2, PLEASE_COCKPIT_LINKS="true", PLEASE_COCKPIT_URL="http://localhost:3000")
+                self.assertNotIn("/rules/detail", self.output.read_text())
 
     def test_publish_runs_after_each_verdict_and_hides_command_output(self) -> None:
         url = "https://gateway.example.org"

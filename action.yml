@@ -33,6 +33,13 @@ inputs:
       Gateway origin supplied as a GitHub Actions secret for attestation delivery.
       Gateway operations require GitHub OIDC (id-token: write) and CLI v2.2.0 or later.
     required: false
+  cockpit-links:
+    description: >-
+      Link rule names and the commit in the Job Summary to the cockpit at the origin in the environment variable
+      PLEASE_COCKPIT_URL (true or false). The links disclose that address in the summary, so do not enable this
+      in a public repository whose cockpit is private.
+    required: false
+    default: 'false'
   publish-required:
     description: Fail an otherwise successful step when attestation delivery fails (true or false)
     required: false
@@ -100,6 +107,7 @@ runs:
         PLEASE_CHECKS_ONLY: ${{ inputs.checks-only }}
         PLEASE_GATEWAY_URL_INPUT: ${{ inputs.gateway-url }}
         PLEASE_CONTEXT_INPUT: ${{ inputs.context }}
+        PLEASE_COCKPIT_LINKS: ${{ inputs.cockpit-links }}
         PLEASE_PUBLISH_REQUIRED: ${{ inputs.publish-required }}
         PLEASE_REGISTER: ${{ inputs.register }}
         ACTION_DIRECTORY: ${{ github.action_path }}

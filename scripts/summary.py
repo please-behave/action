@@ -6,8 +6,10 @@ import os
 import re
 import subprocess
 import time
+from collections.abc import Sequence
 from pathlib import Path
-from typing import cast
+from typing import NamedTuple, cast
+from urllib.parse import quote, urlencode, urlsplit
 
 STATUSES = {"PASS", "FAIL", "ERROR", "NOT_RUN", "CANCELLED"}
 FAILURE_MARKERS = {"FAIL": "❌", "ERROR": "⚠️"}
@@ -23,6 +25,10 @@ MAX_FINDINGS = 20
 MAX_DETAIL_LINES = 10
 MAX_ANNOTATION_LINES = 3
 MAX_ANNOTATION_LINE_CHARACTERS = 256
+MAX_IDENTITY_CHARACTERS = 256
+OBJECT_ID = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
+COMMITLESS_POINTS = {"pre-commit", "commit-msg"}
+COCKPIT_NOTICE = "Cockpit links are enabled, but the cockpit address is missing or invalid.\n\n"
 REPORTS = Path(".please/reports")
 OBSOLETE_PUBLISH_CONFIG = (
     "Remove auth and key_env from [publish] in .please/config.toml. Grant the GitHub Actions job id-token: write for GitHub OIDC."
@@ -30,6 +36,16 @@ OBSOLETE_PUBLISH_CONFIG = (
 
 
 type Json = dict[str, object]
+
+
+class Execution(NamedTuple):
+    code: int
+    elapsed: float
+
+
+class Cockpit(NamedTuple):
+    origin: str
+    delivered: bool
 
 
 def command_data(value: object) -> str:
@@ -157,7 +173,44 @@ def validate(report: object, point: str) -> tuple[list[Json], dict[str, Json], l
     return [as_object(rule, "invalid scheduled rule") for rule in cast("list[object]", rules)], matched, integrity
 
 
-def rules_table(rules: list[Json], results: dict[str, Json]) -> list[str]:
+def cockpit_origin(value: str) -> str | None:
+    """Return the value when it is an absolute http(s) origin without credentials, path, query or fragment."""
+    try:
+        parts = urlsplit(value)
+        hostname, _ = parts.hostname, parts.port
+    except ValueError:
+        return None
+    plain = value == f"{parts.scheme}://{parts.netloc}" and "@" not in parts.netloc
+    return value if plain and parts.scheme in {"http", "https"} and hostname else None
+
+
+def cockpit_url(origin: str, path: str, parameters: Sequence[tuple[str, str]]) -> str:
+    return f"{origin}{path}?{urlencode(parameters, quote_via=quote)}"
+
+
+def rule_link(origin: str, rule: Json, result: Json) -> str | None:
+    """Link only a rule whose saved metadata is publishable with a version, as the attestation projection requires."""
+    metadata = result.get("rule_metadata", rule.get("rule_metadata"))
+    if not isinstance(metadata, dict):
+        return None
+    fields = cast("Json", metadata)
+    values = [fields.get(key) for key in ("source", "path", "id", "version")]
+    if not all(isinstance(value, str) and 0 < len(value) <= MAX_IDENTITY_CHARACTERS and "\0" not in value for value in values):
+        return None
+    parameters = list(zip(("source", "path", "id", "version"), cast("list[str]", values), strict=True))
+    return cockpit_url(origin, "/rules/detail", parameters)
+
+
+def commit_link(origin: str, data: Json, point: str) -> str | None:
+    snapshot = data.get("snapshot")
+    head = cast("Json", snapshot).get("head") if isinstance(snapshot, dict) else None
+    repository = os.environ.get("GITHUB_REPOSITORY", "").lower()
+    if point in COMMITLESS_POINTS or not repository or not isinstance(head, str) or not OBJECT_ID.fullmatch(head):
+        return None
+    return cockpit_url(origin, "/commits/detail", [("repository", f"github.com/{repository}"), ("commit", head)])
+
+
+def rules_table(rules: list[Json], results: dict[str, Json], cockpit: str | None = None) -> list[str]:
     if not rules:
         return ["No rules were scheduled for this execution point.\n\n"]
     lines = ["| Plan | Status | Rule name | Description | Duration |\n| --- | --- | --- | --- | --- |\n"]
@@ -168,7 +221,11 @@ def rules_table(rules: list[Json], results: dict[str, Json]) -> list[str]:
         if marker:
             status = f"{marker} {status}"
         enforcement = "" if rule["blocking"] else " (non-blocking)"
-        cells = [f"{index}/{len(rules)}", f"{status}{enforcement}", escape(rule_name(rule)), escape(rule["description"])]
+        name = escape(rule_name(rule))
+        link = rule_link(cockpit, rule, result) if cockpit else None
+        if link:
+            name = f"[{name}]({link})"
+        cells = [f"{index}/{len(rules)}", f"{status}{enforcement}", name, escape(rule["description"])]
         lines.append(f"| {' | '.join(cells)} | {result['duration_ms']} ms |\n")
     lines.append("\nNon-blocking results do not replace the CLI aggregate outcome; configuration errors can still block.\n\n")
     return lines
@@ -258,7 +315,8 @@ def omitted_reviews(report: object) -> list[str]:
     return lines
 
 
-def report_feedback(report: object, point: str, code: int, elapsed: float, *, summarize: bool) -> list[str]:
+def report_feedback(report: object, point: str, execution: Execution, *, summarize: bool, cockpit: Cockpit | None = None) -> list[str]:
+    code, elapsed = execution
     rules, results, integrity = validate(report, point)
     failed: list[tuple[Json, Json]] = []
     for rule in rules:
@@ -274,12 +332,15 @@ def report_feedback(report: object, point: str, code: int, elapsed: float, *, su
         f"CLI aggregate outcome: **{data['overall']}**. CLI exit code: **{code}**.\n\n",
         f"Total CLI execution duration: {elapsed:.3f} s (wall clock).\n\n",
     ]
+    link = commit_link(cockpit.origin, data, point) if cockpit and cockpit.delivered else None
+    if link:
+        lines.append(f"[Open this commit in the cockpit]({link})\n\n")
     if code != 0:
         lines.append("**Invocation exited unsuccessfully.** The saved CLI aggregate outcome is shown above.\n\n")
     if failed:
         names = ", ".join(escape(rule_name(rule)) for rule, _ in failed)
         lines.append(f"{len(failed)} of {len(rules)} rules failed: {names}\n\n")
-    lines.extend(rules_table(rules, results))
+    lines.extend(rules_table(rules, results, cockpit.origin if cockpit else None))
     lines.extend(check_details(failed))
     lines.extend(review_details(rules, results))
     lines.extend(omitted_reviews(report))
@@ -330,7 +391,9 @@ def current_report(directory: Path, previous: set[int], diagnostic: object, *, p
     return slot
 
 
-def run_feedback(slot: Path | OSError | ValueError, point: str, code: int, elapsed: float, *, summarize: bool) -> list[str]:
+def run_feedback(
+    slot: Path | OSError | ValueError, point: str, execution: Execution, *, summarize: bool, cockpit: Cockpit | None = None
+) -> list[str]:
     try:
         if isinstance(slot, Exception):
             raise slot
@@ -338,12 +401,15 @@ def run_feedback(slot: Path | OSError | ValueError, point: str, code: int, elaps
             data = stream.read(REPORT_BYTES + 1)
         require(len(data) <= REPORT_BYTES, "report exceeds summary reader size limit")
         report = cast("object", json.loads(data))
-        return report_feedback(report, point, code, elapsed, summarize=summarize)
+        return report_feedback(report, point, execution, summarize=summarize, cockpit=cockpit)
     except (OSError, ValueError, TypeError, KeyError, RecursionError) as error:
         if not summarize:
             return []
         warning(f"{error}; inspect CLI logs and .please/reports")
-        return [f"\n## Please Behave — {escape(point)}\n\n", f"CLI exit code: **{code}**. Summary unavailable: {escape(error)}.\n"]
+        return [
+            f"\n## Please Behave — {escape(point)}\n\n",
+            f"CLI exit code: **{execution.code}**. Summary unavailable: {escape(error)}.\n",
+        ]
 
 
 def gateway_details(stderr: str) -> list[str]:
@@ -418,7 +484,7 @@ def register(gateway_url: str, heading: str) -> tuple[list[str], str | None]:
     return lines, error
 
 
-def execute(point: str) -> tuple[int, float]:
+def execute(point: str) -> Execution:
     command = ["please", "run", "--at", point]
     if os.environ.get("PLEASE_CHECKS_ONLY", "false") == "true":
         command.append("--checks-only")
@@ -430,7 +496,7 @@ def execute(point: str) -> tuple[int, float]:
     except OSError as error:
         print(f"::error::Unable to execute Please Behave: {error}", flush=True)
         code = 127 if isinstance(error, FileNotFoundError) else 126
-    return code, time.monotonic() - start
+    return Execution(code, time.monotonic() - start)
 
 
 def write_summary(lines: list[str]) -> None:
@@ -452,6 +518,23 @@ def register_if_requested(code: int, gateway_url: str, *, standalone: bool = Fal
     return lines, error
 
 
+def cockpit_settings() -> tuple[str | None, list[str]]:
+    """Read the cockpit address only when links are enabled; return the origin or a notice line."""
+    if os.environ.get("PLEASE_COCKPIT_LINKS", "false") != "true":
+        return None, []
+    # The address stays out of the CLI's environment and every message.
+    origin = cockpit_origin(os.environ.pop("PLEASE_COCKPIT_URL", ""))
+    return origin, ([] if origin else [COCKPIT_NOTICE])
+
+
+def delivery_header(gateway_url: str, delivery_error: str | None, *, summarize: bool) -> list[str]:
+    if delivery_error:
+        return [f"\nAttestation delivery: **Failed.** {delivery_error}\n\n"]
+    if gateway_url and summarize:
+        return ["\nAttestation delivery: **Accepted.**\n\n"]
+    return []
+
+
 def main() -> int:
     gateway_url = os.environ.pop("PLEASE_GATEWAY_URL_INPUT", "")
     if gateway_url:
@@ -462,6 +545,7 @@ def main() -> int:
         return int(error is not None)
 
     point = os.environ["PLEASE_EXECUTION_POINT_INPUT"]
+    origin, notice = cockpit_settings()
     summarize = os.environ.get("PLEASE_SUMMARY", "true") == "true"
     directory = Path.cwd() / REPORTS
     previous: set[int] = set()
@@ -472,7 +556,8 @@ def main() -> int:
         diagnostic = f"Saved report numbers cannot be read: {error}. Current results cannot be identified safely."
         if summarize:
             warning(diagnostic)
-    code, elapsed = execute(point)
+    execution = execute(point)
+    code = execution.code
 
     registration_lines, registration_error = register_if_requested(code, gateway_url)
 
@@ -486,12 +571,11 @@ def main() -> int:
         level = "error" if delivery_error == OBSOLETE_PUBLISH_CONFIG else "warning"
         print(f"::{level}::Please Behave attestation delivery failed. {command_data(delivery_error)}", flush=True)
 
-    lines = registration_lines
-    lines.extend(run_feedback(slot, point, code, elapsed, summarize=summarize))
-    if delivery_error:
-        lines.insert(0, f"\nAttestation delivery: **Failed.** {delivery_error}\n\n")
-    elif gateway_url and summarize:
-        lines.insert(0, "\nAttestation delivery: **Accepted.**\n\n")
+    delivered = bool(gateway_url) and delivery_error is None and isinstance(slot, Path)
+    links = Cockpit(origin, delivered) if origin else None
+    lines = [*delivery_header(gateway_url, delivery_error, summarize=summarize), *(notice if summarize else [])]
+    lines.extend(registration_lines)
+    lines.extend(run_feedback(slot, point, execution, summarize=summarize, cockpit=links))
     write_summary(lines)
     delivery_required = delivery_error == OBSOLETE_PUBLISH_CONFIG or os.environ.get("PLEASE_PUBLISH_REQUIRED") == "true"
     if code == 0 and (registration_error or (delivery_error and delivery_required)):
