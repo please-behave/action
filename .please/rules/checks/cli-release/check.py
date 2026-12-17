@@ -36,8 +36,8 @@ def verify(release: Release, version: str) -> None:
     assets = {a["name"] for a in release["assets"] if a["state"] == "uploaded" and a["size"] > 0}
     required = {
         "SHA256SUMS",
-        f"please-{version}-x86_64-unknown-linux-gnu.tar.gz",
-        f"please-{version}-aarch64-unknown-linux-gnu.tar.gz",
+        f"please-{version}-x86_64-unknown-linux-musl.tar.gz",
+        f"please-{version}-aarch64-unknown-linux-musl.tar.gz",
         f"please-{version}-x86_64-apple-darwin.tar.gz",
         f"please-{version}-aarch64-apple-darwin.tar.gz",
     }

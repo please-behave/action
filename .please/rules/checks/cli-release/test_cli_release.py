@@ -10,8 +10,8 @@ from unittest.mock import call, patch
 VERSION = "v0.1.0"
 ASSET_NAMES = (
     "SHA256SUMS",
-    "please-v0.1.0-x86_64-unknown-linux-gnu.tar.gz",
-    "please-v0.1.0-aarch64-unknown-linux-gnu.tar.gz",
+    "please-v0.1.0-x86_64-unknown-linux-musl.tar.gz",
+    "please-v0.1.0-aarch64-unknown-linux-musl.tar.gz",
     "please-v0.1.0-x86_64-apple-darwin.tar.gz",
     "please-v0.1.0-aarch64-apple-darwin.tar.gz",
 )
