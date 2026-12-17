@@ -55,7 +55,7 @@ class ActionTests(unittest.TestCase):
             '#!/bin/bash\nset -eu\nurl="${@: -3:1}"\nprintf "%s\\n" "$url" >> "$DOWNLOADS"\ncp "$ASSETS/${url##*/}" "${@: -1}"\n'
         )
         curl.chmod(0o755)
-        self.archive("x86_64-unknown-linux-gnu")
+        self.archive("x86_64-unknown-linux-musl")
 
     def archive(self, target: str, version: str = "v1.2.3", member: str = "please", kind: bytes = tarfile.REGTYPE) -> None:
         name = f"please-{version}-{target}"
@@ -144,7 +144,7 @@ class ActionTests(unittest.TestCase):
         self.assertIn("please is missing from PATH", result.stderr)
 
     def test_arm64_archive(self) -> None:
-        self.archive("aarch64-unknown-linux-gnu")
+        self.archive("aarch64-unknown-linux-musl")
         self.assertEqual(self.install(RUNNER_ARCH="ARM64").returncode, 0)
 
     def test_macos_archives_and_checksum_verification(self) -> None:
@@ -164,20 +164,20 @@ class ActionTests(unittest.TestCase):
                 self.assertFalse(list(self.root.glob("please-download.*")))
 
     def test_exact_version_selects_cli_release_urls(self) -> None:
-        self.archive("x86_64-unknown-linux-gnu", version="v2.3.4")
+        self.archive("x86_64-unknown-linux-musl", version="v2.3.4")
         result = self.install(PLEASE_VERSION="v2.3.4", PLEASE_RUN="true")
         self.assertEqual(result.returncode, 0, result.stderr)
         base = "https://github.com/please-behave/cli/releases/download/v2.3.4"
         self.assertEqual(
             (self.root / "downloads").read_text().splitlines(),
-            [f"{base}/please-v2.3.4-x86_64-unknown-linux-gnu.tar.gz", f"{base}/SHA256SUMS"],
+            [f"{base}/please-v2.3.4-x86_64-unknown-linux-musl.tar.gz", f"{base}/SHA256SUMS"],
         )
         self.assertFalse((self.root / "invocation").exists())
 
     def test_missing_or_symlink_executable_is_rejected(self) -> None:
         for member, kind in (("wrong-name", tarfile.REGTYPE), ("please", tarfile.SYMTYPE)):
             with self.subTest(member=member, kind=kind):
-                self.archive("x86_64-unknown-linux-gnu", member=member, kind=kind)
+                self.archive("x86_64-unknown-linux-musl", member=member, kind=kind)
                 result = self.install()
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse(self.path_file.exists())
@@ -229,7 +229,7 @@ class ActionTests(unittest.TestCase):
 
     def test_download_and_checksum_failures_do_not_export_path(self) -> None:
         valid = (self.assets / "SHA256SUMS").read_text()
-        for sums in ("", valid * 2, valid.replace("x86_64", "wrong"), "0" * 64 + "  please-v1.2.3-x86_64-unknown-linux-gnu.tar.gz\n"):
+        for sums in ("", valid * 2, valid.replace("x86_64", "wrong"), "0" * 64 + "  please-v1.2.3-x86_64-unknown-linux-musl.tar.gz\n"):
             _ = (self.assets / "SHA256SUMS").write_text(sums)
             result = self.install()
             self.assertNotEqual(result.returncode, 0)
@@ -239,7 +239,7 @@ class ActionTests(unittest.TestCase):
         next(self.assets.glob("*.tar.gz")).unlink()
         self.assertNotEqual(self.install().returncode, 0)
         self.assertFalse(self.path_file.exists())
-        self.archive("x86_64-unknown-linux-gnu")
+        self.archive("x86_64-unknown-linux-musl")
         (self.assets / "SHA256SUMS").unlink()
         self.assertNotEqual(self.install().returncode, 0)
         self.assertFalse(self.path_file.exists())

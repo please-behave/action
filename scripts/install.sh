@@ -49,8 +49,8 @@ if ! printf '%s\n' "${PLEASE_VERSION-}" | grep -Eq '^v(0|[1-9][0-9]*)\.(0|[1-9][
   die "version must be an exact stable release tag, such as v1.2.3."
 fi
 case "${RUNNER_OS:?}/${RUNNER_ARCH:?}" in
-Linux/X64) target=x86_64-unknown-linux-gnu ;;
-Linux/ARM64) target=aarch64-unknown-linux-gnu ;;
+Linux/X64) target=x86_64-unknown-linux-musl ;;
+Linux/ARM64) target=aarch64-unknown-linux-musl ;;
 macOS/X64) target=x86_64-apple-darwin ;;
 macOS/ARM64) target=aarch64-apple-darwin ;;
 *)

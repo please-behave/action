@@ -69,7 +69,7 @@ PATH to subsequent steps in the same job, including with `run: 'false'`.
 Supported runners are GitHub-hosted Ubuntu 24.04 x64 (`ubuntu-24.04`) and ARM64
 (`ubuntu-24.04-arm`), and macOS ARM64 (`macos-15`) and Intel (`macos-15-intel`).
 The installer selects the matching `x86_64` or `aarch64` archive for
-`unknown-linux-gnu` or `apple-darwin`. Other OS or architecture values fail.
+`unknown-linux-musl` or `apple-darwin`. Other OS or architecture values fail.
 It relies on the hosted runner's Bash, curl, awk, tar and install tools,
 sha256sum on Linux or shasum on macOS, and Python 3 for Action execution, including
 automatic review comparison bases, summaries and annotations. No additional packages or permissions
