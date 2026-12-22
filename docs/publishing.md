@@ -154,9 +154,8 @@ jobs:
 The Action prepares the CLI and calls `please register` without executing
 governance or publishing an attestation. Leave `sync` at its default of
 `'false'` in a repository without governance configuration. The Job Summary lists
-created, unchanged and conflicting policies even with `summary: 'false'`.
-A conflict fails the step. Raise the version of the conflicting policy before
-retrying.
+created and unchanged policies even with `summary: 'false'`. Any registration
+failure fails the step.
 
 ## Recording a release
 
