@@ -15,6 +15,22 @@
   "platformAutomerge": false,
   "minimumReleaseAge": "7 days",
   "minimumReleaseAgeBehaviour": "timestamp-optional",
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Track the Please Behave CLI version in the publishing examples.",
+      "managerFilePatterns": [
+        "/^docs/publishing\\.md$/"
+      ],
+      "matchStrings": [
+        "\\n\\s+version:\\s*v(?<currentValue>\\d+\\.\\d+\\.\\d+)"
+      ],
+      "datasourceTemplate": "github-releases",
+      "packageNameTemplate": "please-behave/cli",
+      "depNameTemplate": "please-behave/cli",
+      "extractVersionTemplate": "^v(?<version>.+)$"
+    }
+  ],
   "packageRules": [
     {
       "matchUpdateTypes": [
