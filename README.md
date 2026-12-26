@@ -12,7 +12,7 @@ GitHub review context and per-invocation Job Summaries.
 ## Usage
 
 Replace the Action ref and CLI version in the examples with the releases you adopt.
-macOS and `checks-only` support require Action `v1.2.0` or later.
+macOS support requires Action `v1.2.0` or later.
 For checks without gateway delivery, use CLI `v0.1.0` or a compatible later
 stable release. Gateway operations require CLI `v2.2.0` or later. The Action ref
 and CLI version are independent.
@@ -45,7 +45,6 @@ and prepare the tools and credentials required by its rules.
 | `install` | No | `'true'` | Download the selected CLI; `'false'` uses `please` already on PATH without downloading or checking its version. |
 | `sync` | No | `'false'` | `'true'` runs `please sync --yes` before execution, including when `run: 'false'`. |
 | `execution-point` | No | `check` | Point passed as one argument to `please run --at`. |
-| `checks-only` | No | `'false'` | `'true'` adds `--checks-only`, omitting reviews while retaining Job Summaries. Only exact true/false values are accepted. |
 | `run` | No | `'true'` | `'true'` runs governance after preparation. `'false'` skips the governance run. |
 | `summary` | No | `'true'` | `'true'` appends a run summary; `'false'` skips it. Rule failure annotations, registration outcomes and delivery failure reporting remain enabled. |
 | `gateway-url` | No | None | Gateway origin supplied as a GitHub Actions secret. Enables attestation delivery after the run. Gateway operations require GitHub OIDC and CLI `v2.2.0` or later. |
@@ -93,8 +92,9 @@ provision provider credentials. Set `sync: 'true'` to reconcile declared imports
 and hooks before execution; synchronization failure prevents execution.
 Normal CLI behavior applies, including hook reconciliation at Git-backed points.
 
-Use `checks-only: 'true'` for deterministic release gates and other points that
-should omit reviews. Each execution still produces its own summary by default.
+A run executes every rule of its execution point, reviews included. Give a review
+that should not run in CI another point, such as `pre-push`. Each execution
+produces its own summary by default.
 Prepare any required services before invoking the Action. For example, headless
 GUI checks can start Xvfb in a preceding step and set `DISPLAY` on the Action step; the Action continues to own CLI execution and summary generation.
 
@@ -148,18 +148,17 @@ Installation remains the default for consumers that supply `version`.
 
 ### Review comparison base
 
-For review-enabled runs, the Action sets `PLEASE_CHANGE_BASE` for that invocation:
+The Action sets `PLEASE_CHANGE_BASE` for each run:
 push events use the event's `before` commit; pull requests use the merge base of
 the event's base and head commits; manual dispatch uses the checked-out HEAD.
 A nonempty `PLEASE_CHANGE_BASE` supplied by the caller takes precedence.
-Checks-only runs need no comparison history. Other events retain normal CLI
-behavior; supply `PLEASE_CHANGE_BASE` explicitly when change-triggered reviews need it.
+Other events retain normal CLI behavior; supply `PLEASE_CHANGE_BASE` explicitly when change-triggered reviews need it.
 
 Use `fetch-depth: 0` to make comparison history available. The Action fetches a
-missing event commit from `origin` when necessary. Invalid, missing or inaccessible
-baselines fail before governance runs; a new-branch push with an all-zero `before`
-requires an explicit comparison base. It never guesses `HEAD^` or silently skips
-reviews. The resolved base is not exported to later workflow steps.
+missing event commit from `origin` when necessary. If the base is invalid, missing or
+inaccessible, as for the first push of a branch, the Action says so and starts the run
+without one. The CLI then stops with ERROR if the execution point has a review, and
+otherwise runs normally. The Action never guesses `HEAD^`, and no review is skipped silently. The resolved base is not exported to later workflow steps.
 
 For an alternate checkout path, install-only mode makes the CLI available for
 manual execution. Direct CLI execution does not produce an Action Job Summary:

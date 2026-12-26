@@ -34,7 +34,6 @@ class ChangeBaseTests(unittest.TestCase):
             ACTION_DIRECTORY=str(ROOT),
             PLEASE_EXECUTION_POINT_INPUT="check",
             PLEASE_SUMMARY="false",
-            PLEASE_CHECKS_ONLY="false",
             PLEASE_CHANGE_BASE="",
             GITHUB_EVENT_PATH=str(self.root / "event.json"),
         )
@@ -49,7 +48,9 @@ class ChangeBaseTests(unittest.TestCase):
         _ = self.git("commit", "--quiet", "--allow-empty", "-m", "feature change")
         self.feature = self.git("rev-parse", "HEAD")
         tool = self.root / "please"
-        _ = tool.write_text('#!/bin/sh\nprintf "%s\\n" "$PLEASE_CHANGE_BASE" > observed-base\nprintf "%s\\n" "$@" > invocation\nexit 7\n')
+        _ = tool.write_text(
+            '#!/bin/sh\nprintf "%s\\n" "${PLEASE_CHANGE_BASE-unset}" > observed-base\nprintf "%s\\n" "$@" > invocation\nexit 7\n'
+        )
         tool.chmod(0o755)
         self.env["PATH"] = str(self.root) + os.pathsep + self.env["PATH"]
 
@@ -80,18 +81,17 @@ class ChangeBaseTests(unittest.TestCase):
                 self.assertEqual((self.root / "observed-base").read_text().strip(), expected)
                 self.assertEqual((self.root / "invocation").read_text().splitlines(), ["run", "--at", "check"])
 
-    def test_override_and_checks_only_do_not_need_event_history(self) -> None:
-        for env, expected in (({"PLEASE_CHANGE_BASE": "explicit-base"}, "explicit-base"), ({"PLEASE_CHECKS_ONLY": "true"}, "")):
-            result = self.run_action("push", {}, **env)
-            self.assertEqual(result.returncode, 7, result.stderr)
-            self.assertEqual((self.root / "observed-base").read_text().strip(), expected)
+    def test_override_does_not_need_event_history(self) -> None:
+        result = self.run_action("push", {}, PLEASE_CHANGE_BASE="explicit-base")
+        self.assertEqual(result.returncode, 7, result.stderr)
+        self.assertEqual((self.root / "observed-base").read_text().strip(), "explicit-base")
 
-    def test_invalid_or_missing_event_baseline_prevents_execution(self) -> None:
+    def test_invalid_or_missing_event_baseline_leaves_the_decision_to_the_cli(self) -> None:
         for payload in ({}, {"before": "0" * 40}, {"before": "HEAD; touch injected"}, {"before": "a" * 40}):
             result = self.run_action("push", payload)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("Cannot establish review baseline", result.stderr)
-            self.assertFalse((self.root / "invocation").exists())
+            self.assertEqual(result.returncode, 7, result.stderr)
+            self.assertIn("No comparison base for reviews", result.stderr)
+            self.assertEqual((self.root / "observed-base").read_text().strip(), "unset")
             self.assertFalse((self.root / "injected").exists())
 
 

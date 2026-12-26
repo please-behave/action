@@ -486,8 +486,6 @@ def register(gateway_url: str, heading: str) -> tuple[list[str], str | None]:
 
 def execute(point: str) -> Execution:
     command = ["please", "run", "--at", point]
-    if os.environ.get("PLEASE_CHECKS_ONLY", "false") == "true":
-        command.append("--checks-only")
     start = time.monotonic()
     try:
         code = subprocess.run(command, check=False).returncode

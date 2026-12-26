@@ -60,4 +60,4 @@ if __name__ == "__main__":
         value = baseline(os.environ["GITHUB_EVENT_NAME"], event)
         print(value)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError):
-        sys.exit("Cannot establish review baseline; fetch the event history and retry")
+        sys.exit("No comparison base for reviews in the event history; set fetch-depth: 0 if a review needs one")

@@ -15,7 +15,7 @@ commit in `please-behave/action`, on `main`, in `.github/workflows/ci.yml`, incl
 `check (ubuntu-24.04) / Check` and `check (ubuntu-24.04-arm) / Check`. Source security
 and license results are reused from CI without an age limit. The
 published Action then uses the mise-installed governor at `release` with
-`install: 'false'`, `sync: 'true'` and `checks-only: 'true'`.
+`install: 'false'` and `sync: 'true'`.
 
 The local CLI dependency check requires the pinned public stable
 CLI release with all four native archives and SHA256SUMS. API failures block publication.
@@ -63,7 +63,7 @@ Acceptance criteria:
   diagnostics are separate; empty plans and unsuccessful exits are explicit.
 - Offline tests cover report isolation/restoration, independent sequential runs,
   escaping and bounded output. Hosted composite tests verify repeated invocation
-  summaries and checks-only failure behavior on all four supported runner platforms.
+  summaries and failure behavior on all four supported runner platforms.
 
 - The offline Semantic Release lifecycle starts from an empty isolated bare Git
   remote, publishes 1.0.0, then 1.0.1, 1.1.0 and 2.0.0 for fix, feature and breaking
@@ -75,8 +75,6 @@ Acceptance criteria:
   downloads, PATH export, cleanup, argument boundaries and exit-code propagation.
 - macOS installation selects the matching native archive and verifies its checksum
   with shasum; Linux retains sha256sum. Missing or corrupt assets block installation.
-- `checks-only` defaults to false and accepts only true/false. Enabled execution
-  passes `--checks-only` once, preserving summaries and the CLI exit code.
 - The Action execution command passes the execution point as one argument and
   propagates success and failure exit codes unchanged. The default point is
   `check`; install-only mode installs without invoking the CLI or requiring
@@ -93,7 +91,7 @@ setup synchronizes imports explicitly. CI uses mise to install tools, then one
 published Action step to synchronize and execute `check` with summaries on both
 architectures. Release Readiness installs only Python and the governor, verifies
 exact-source CI directly, then invokes the published Action at `release` with
-`checks-only` and summaries enabled. Plan and Publish prepare only Node dependencies and never install
+summaries enabled. Plan and Publish prepare only Node dependencies and never install
 Please Behave or Git hooks. Plan needs `contents: write` because Semantic Release
 verifies push access even during a dry run; Publish needs it to create release tags
 and the GitHub Release, and `id-token: write` to record the release at the gateway. Readiness needs `contents: read` and `actions: read`;

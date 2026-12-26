@@ -38,7 +38,6 @@ jobs:
       - uses: please-behave/action@<action-tag>
         with:
           version: v4.8.0
-          checks-only: 'true'
           gateway-url: ${{ secrets.PLEASE_GATEWAY_URL }}
 ```
 
@@ -99,7 +98,6 @@ jobs:
       - uses: please-behave/action@<action-tag>
         with:
           version: v4.8.0
-          checks-only: 'true'
           gateway-url: ${{ secrets.PLEASE_GATEWAY_URL }}
           register: 'true'
 ```

@@ -24,9 +24,6 @@ fi
 if [ "${PLEASE_SUMMARY:?}" != true ] && [ "$PLEASE_SUMMARY" != false ]; then
   die "summary must be true or false."
 fi
-if [ "${PLEASE_CHECKS_ONLY-false}" != true ] && [ "${PLEASE_CHECKS_ONLY-false}" != false ]; then
-  die "checks-only must be true or false."
-fi
 if [ "${PLEASE_INSTALL-true}" != true ] && [ "${PLEASE_INSTALL-true}" != false ]; then
   die "install must be true or false."
 fi
