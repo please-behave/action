@@ -37,7 +37,7 @@ jobs:
           persist-credentials: false
       - uses: please-behave/action@<action-tag>
         with:
-          version: v4.8.0
+          version: v4.8.1
           gateway-url: ${{ secrets.PLEASE_GATEWAY_URL }}
 ```
 
@@ -63,7 +63,7 @@ example in a matrix, so the delivered attestation says which run it describes:
 ```yaml
       - uses: please-behave/action@<action-tag>
         with:
-          version: v4.8.0
+          version: v4.8.1
           gateway-url: ${{ secrets.PLEASE_GATEWAY_URL }}
           context: ${{ matrix.os }}
 ```
@@ -97,7 +97,7 @@ jobs:
           persist-credentials: false
       - uses: please-behave/action@<action-tag>
         with:
-          version: v4.8.0
+          version: v4.8.1
           gateway-url: ${{ secrets.PLEASE_GATEWAY_URL }}
           register: 'true'
 ```
@@ -167,7 +167,7 @@ string and need not be a Git tag. The commit defaults to `HEAD`; set
 ```yaml
       - uses: please-behave/action@<action-tag>
         with:
-          version: v4.8.0
+          version: v4.8.1
           run: 'false'
           gateway-url: ${{ secrets.PLEASE_GATEWAY_URL }}
           release-version: ${{ github.ref_name }}
@@ -194,7 +194,7 @@ object ID. The Action derives neither the target nor the version.
 ```yaml
       - uses: please-behave/action@<action-tag>
         with:
-          version: v4.8.0
+          version: v4.8.1
           run: 'false'
           gateway-url: ${{ secrets.PLEASE_GATEWAY_URL }}
           deployment-target: production
@@ -228,7 +228,7 @@ credentials, path, query or fragment.
         env:
           PLEASE_COCKPIT_URL: ${{ vars.PLEASE_COCKPIT_URL }}
         with:
-          version: v4.8.0
+          version: v4.8.1
           gateway-url: ${{ secrets.PLEASE_GATEWAY_URL }}
           cockpit-links: 'true'
 ```
