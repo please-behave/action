@@ -4,6 +4,7 @@ project = "Please Behave Action"
 
 [publish]
 run_at = ["pre-commit", "commit-msg", "pre-push"]
+retry_seconds = 60
 
 [execution_points]
 custom = ["release"]
